@@ -14,9 +14,10 @@ namespace Straznik
 
         private static string FileName { get { return Path.Combine(Store.Dir, "language.txt"); } }
 
+        // Until you choose one in Settings: the language of Windows if there is a translation, otherwise English.
         public static void LoadSaved()
         {
-            try { Load(File.Exists(FileName) ? File.ReadAllText(FileName).Trim() : "en"); } catch (IOException) { }
+            try { Load(File.Exists(FileName) ? File.ReadAllText(FileName).Trim() : CultureInfo.CurrentUICulture.TwoLetterISOLanguageName); } catch (IOException) { }
         }
 
         public static void Save(string lang) { Directory.CreateDirectory(Store.Dir); File.WriteAllText(FileName, lang); }

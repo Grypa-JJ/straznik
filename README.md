@@ -38,7 +38,7 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 
 \* Without administrator rights some scheduled tasks are not visible.
 
-Everything works only while Straznik is running, so you can install it and let it start with Windows. Straznik has no telemetry and sends nothing on its own. The only online feature is a button that opens VirusTotal in your browser with the fingerprint of a suspicious file, after asking you. Results stay in the `data` folder next to the program. The window is available in English and Polish.
+Everything works only while Straznik is running, so you can install it and let it start with Windows. Straznik has no telemetry and sends nothing on its own. The only online feature is a button that opens VirusTotal in your browser with the fingerprint of a suspicious file, after asking you. Results stay in the `data` folder next to the program. The window is in English, or in Polish on a Polish Windows; you can change that in Settings.
 
 ### Camera and microphone
 
@@ -92,7 +92,7 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 3 to 7 KB out, and simulated ransomware destroyed 18 to 27 of 300 files before it was stopped. Keep backups.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 2 to 7 KB out, and simulated ransomware destroyed 18 to 27 of 300 files before it was stopped. Keep backups.
 - **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. The record is also kept where ordinary programs can change it, so malware written to fool Straznik could hide its use of the camera. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
 - It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed.
