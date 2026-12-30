@@ -7,12 +7,13 @@ permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        mode: [selftest, admintest]
+        part: [selftest, guard, relay, ransomware, health, system, install]
     steps:
       - uses: actions/checkout@v4
       - name: Texts
@@ -20,11 +21,12 @@ jobs:
       - name: Build
         shell: powershell
         run: ./build.ps1
-      - name: Run ${{ matrix.mode }}
+      - name: Run
         shell: powershell
         run: |
-          $p = Start-Process .\Straznik.exe -ArgumentList '--${{ matrix.mode }}','--out','result.txt' -PassThru
+          $a = if ('${{ matrix.part }}' -eq 'selftest') { @('--selftest') } else { @('--admintest', '--part', '${{ matrix.part }}') }
+          $p = Start-Process .\Straznik.exe -ArgumentList ($a + @('--out', 'result.txt')) -PassThru
           $null = $p.Handle
-          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
           Get-Content result.txt -Encoding UTF8
           exit $p.ExitCode

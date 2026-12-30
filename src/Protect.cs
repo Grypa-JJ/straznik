@@ -144,7 +144,7 @@ namespace Straznik
         {
             // The process ID may have been reused by another program, so check the path.
             string now = Sys.PathOf(pid);
-            if (now == null || !now.Equals(path, StringComparison.OrdinalIgnoreCase)) return false;
+            if (now == null || !now.Equals(Sys.LongPath(path), StringComparison.OrdinalIgnoreCase)) return false;
             IntPtr h = OpenProcess(access | 0x1000, false, pid);
             if (h == IntPtr.Zero) return false;
             try { return f(h); } finally { CloseHandle(h); }

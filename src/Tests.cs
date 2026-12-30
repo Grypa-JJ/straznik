@@ -569,11 +569,12 @@ namespace Straznik
     // End-to-end test. Needs administrator rights. Reacts only to its own decoy and removes everything it creates.
     internal static class AdminTest
     {
-        public static int Run(string outFile)
+        // part: one group of tests, so that GitHub can run the groups side by side. Without it all of them run.
+        public static int Run(string outFile, string part)
         {
             Checks t = new Checks();
             if (!Sys.IsAdmin()) { t.Check("administrator rights", false); return t.Finish(outFile); }
-            string dir = Path.Combine(Path.GetTempPath(), "straznik-admintest-" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(Sys.LongPath(Path.GetTempPath()), "straznik-admintest-" + Guid.NewGuid().ToString("N"));
             string profile = Path.Combine(dir, @"Google\Chrome\User Data\Default"), fake = Path.Combine(profile, "Login Data");
             string oldStore = Store.Dir;
             try
@@ -581,16 +582,14 @@ namespace Straznik
                 Directory.CreateDirectory(profile);
                 byte[] data = new byte[40000]; new Random(1).NextBytes(data); File.WriteAllBytes(fake, data);
                 Store.Dir = Path.Combine(dir, "data");
-                Guard(t, dir, fake, "read");
-                Guard(t, dir, fake, "copy");
-                Guard(t, dir, fake, "tool");
-                Relay(t, dir, fake);
-                Ransomware(t, dir);
-                Health(t, dir, fake);
-                FakeWindows(t);
-                LiveView(t);
-                KeepBlocked(t, dir);
-                Installing(t);
+                bool all = string.IsNullOrEmpty(part), any = false;
+                if (all || part == "guard") { any = true; Guard(t, dir, fake, "read"); Guard(t, dir, fake, "copy"); Guard(t, dir, fake, "tool"); }
+                if (all || part == "relay") { any = true; Relay(t, dir, fake); }
+                if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
+                if (all || part == "health") { any = true; Health(t, dir, fake); }
+                if (all || part == "system") { any = true; FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
+                if (all || part == "install") { any = true; Installing(t); }
+                if (!any) t.Check("unknown part: " + part, false);
             }
             catch (Exception ex) { t.Check("exception: " + ex, false); }
             finally
@@ -673,6 +672,8 @@ namespace Straznik
                     b = Decoy.Start(two, beat + ".copy", Path.Combine(dir, "relay2.txt"), "read");
                     t.Check("relay: the program that picks up the stolen copy is frozen", Wait(delegate { lock (got) return got.Any(i => i.Program.Path == two && i.Frozen); }, 8000));
                     t.Info(g.Diagnostics + ", programs reported: " + string.Join(", ", seen.ToArray()));
+                    t.Info("expected " + two + ", exited: " + b.HasExited + ", beat: " + Decoy.Beat(Path.Combine(dir, "relay2.txt")));
+                    lock (got) foreach (Incident i in got) t.Info("process " + i.Pid + " of " + b.Id + ", frozen: " + i.Frozen + ", " + string.Join(" ", i.Actions.ToArray()));
                 }
                 finally { Finish(one, a); Finish(two, b); }
         }

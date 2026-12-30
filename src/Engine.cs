@@ -378,7 +378,7 @@ namespace Straznik
         private ProgramFacts FactsOf(int pid)
         {
             Proc q; string path = Sys.PathOf(pid);
-            if (string.IsNullOrEmpty(path)) path = procs.TryGetValue(pid, out q) ? q.Path : null;
+            if (string.IsNullOrEmpty(path)) path = procs.TryGetValue(pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : null;
             return path == null ? null : Facts.OfFile(path);
         }
 

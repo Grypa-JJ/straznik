@@ -82,7 +82,7 @@ namespace Straznik
             try
             {
                 StringBuilder b = new StringBuilder(1024); int n = b.Capacity;
-                return QueryFullProcessImageNameW(h, 0, b, ref n) && b.Length > 0 ? b.ToString() : null;
+                return QueryFullProcessImageNameW(h, 0, b, ref n) && b.Length > 0 ? LongPath(b.ToString()) : null;
             }
             finally { CloseHandle(h); }
         }

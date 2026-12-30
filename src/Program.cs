@@ -24,7 +24,7 @@ namespace Straznik
             {
                 case "--scan": return ScanMode(args);
                 case "--selftest": return SelfTest.Run(Opt(args, "--out"));
-                case "--admintest": return AdminTest.Run(Opt(args, "--out"));
+                case "--admintest": return AdminTest.Run(Opt(args, "--out"), Opt(args, "--part"));
                 case "--decoy": return Decoy.Run(args);
                 case "--install": return InstallMode();
                 case "--uninstall": return UninstallMode(args.Contains("--quiet"));
