@@ -356,7 +356,8 @@ namespace Straznik
         private volatile bool ended;
         public long Events, Dropped;
         public int Restarts;
-        public int Copies { get { return hotFiles.Count; } }
+        public string LastError = "none";
+        public string Diagnostics { get { return "copies followed: " + hotFiles.Count + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
         public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
 
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
@@ -376,7 +377,8 @@ namespace Straznik
         // Short-lived programs may be gone before they are rated, so their paths are remembered from the start event.
         private ProgramFacts FactsOf(int pid)
         {
-            Proc q; string path = Sys.PathOf(pid) ?? (procs.TryGetValue(pid, out q) ? q.Path : null);
+            Proc q; string path = Sys.PathOf(pid);
+            if (string.IsNullOrEmpty(path)) path = procs.TryGetValue(pid, out q) ? q.Path : null;
             return path == null ? null : Facts.OfFile(path);
         }
 
@@ -423,7 +425,7 @@ namespace Straznik
                     if (got) Handle(i, now);
                     if ((now - tick).TotalMilliseconds >= 200) { tick = now; engine.Tick(now); }
                 }
-                catch (Exception) { }    // one odd file must not turn protection off
+                catch (Exception ex) { LastError = ex.GetType().Name + ": " + ex.Message; }    // one odd file must not turn protection off
                 if (queue.IsAddingCompleted) continue;
                 if (ended) { Restart(); seen = -1; beat = now; }
                 else if ((now - beat).TotalSeconds >= 5)

@@ -660,14 +660,19 @@ namespace Straznik
             string one = Path.Combine(dir, "thief.exe"), two = Path.Combine(dir, "sender.exe"), beat = Path.Combine(dir, "relay.txt"), self = Process.GetCurrentProcess().MainModule.FileName;
             File.Copy(self, one); File.Copy(self, two);
             List<Incident> got = new List<Incident>(); Process a = null, b = null;
-            using (GuardSession g = Watch("StraznikTest", dir, got))
+            List<string> seen = new List<string>();
+            using (GuardSession g = new GuardSession("StraznikTest", delegate { return false; }, delegate(Incident i)
+            {
+                seen.Add(i.Program.Path + " (" + i.Score + ")");
+                if (i.Program.Path.Equals(two, StringComparison.OrdinalIgnoreCase)) { Blocker.Block(i); lock (got) got.Add(i); }
+            }))
                 try
                 {
                     g.Start(); Thread.Sleep(800);
                     a = Decoy.Start(one, fake, beat, "thief"); a.WaitForExit(5000); Thread.Sleep(500);
                     b = Decoy.Start(two, beat + ".copy", Path.Combine(dir, "relay2.txt"), "read");
                     t.Check("relay: the program that picks up the stolen copy is frozen", Wait(delegate { lock (got) return got.Any(i => i.Program.Path == two && i.Frozen); }, 8000));
-                    lock (got) t.Info("copies followed: " + g.Copies + ", the first program was detected: " + got.Any(i => i.Program.File == "thief.exe"));
+                    t.Info(g.Diagnostics + ", programs reported: " + string.Join(", ", seen.ToArray()));
                 }
                 finally { Finish(one, a); Finish(two, b); }
         }
