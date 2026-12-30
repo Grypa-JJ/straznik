@@ -50,6 +50,7 @@ namespace Straznik
 
         public Func<int, int> Parent = delegate { return 0; };
         public Func<string, bool> IsBroken = delegate { return false; };
+        public Func<string, string> FullName = delegate(string p) { return p; };      // one file can be opened under a long and a short (8.3) name
 
         public GuardEngine(Func<int, ProgramFacts> facts, Func<ProgramFacts, bool> trusted, Func<string, long> sizeOf, Func<string, List<string>> sample, Action<Incident> report)
         {
@@ -166,13 +167,13 @@ namespace Straznik
             Case c;
             if (!cases.TryGetValue(pid, out c) || c.StolenLabel == null) { if (early.Count < 2000) early[path] = new KeyValuePair<int, DateTime>(pid, now); return; }
             Taint t = new Taint(); t.Pid = pid; t.From = c.P.File; t.Kind = c.StolenKind; t.Label = c.StolenLabel; t.At = now;
-            taints[path] = t;
+            taints[FullName(path)] = t;
         }
 
         public void ReadCopy(int pid, string path, DateTime now)
         {
             Taint t;
-            if (!taints.TryGetValue(path, out t) || t.Pid == pid) return;
+            if (taints.Count == 0 || !taints.TryGetValue(FullName(path), out t) || t.Pid == pid) return;
             ProgramFacts p = facts(pid);
             if (p == null || (p.Microsoft && !p.Script && !p.Tool)) return;
             Read(pid, path, new Sensitive(t.Kind, L.F("{0} (from a copy made by {1})", t.Label, t.From)), now);
@@ -345,7 +346,7 @@ namespace Straznik
         private readonly BlockingCollection<Item> queue = new BlockingCollection<Item>(200000);
         private readonly Dictionary<long, Open> open = new Dictionary<long, Open>();
         private readonly Dictionary<int, bool> hotPids = new Dictionary<int, bool>();                  // processes that opened someone's secrets
-        private readonly HashSet<string> hotFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // files those processes wrote
+        private readonly HashSet<string> hotFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // names of files those processes wrote
         private readonly ConcurrentDictionary<int, Proc> procs = new ConcurrentDictionary<int, Proc>();
         private readonly ConcurrentDictionary<string, string> names = new ConcurrentDictionary<string, string>();
         private readonly int self = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -368,6 +369,7 @@ namespace Straznik
                     report(i);
                 });
             engine.Parent = ParentOf;
+            engine.FullName = delegate(string p) { return Sys.LongPath(DosPath(p)); };
             engine.IsBroken = delegate(string p) { return Damage.IsBroken(DosPath(p)); };
         }
 
@@ -509,7 +511,7 @@ namespace Straznik
                 if (pid == self || pid <= 4) return;
                 Sensitive s = FileRules.Classify(path);
                 if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; }
-                bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid), copy = hotFiles.Count > 0 && hotFiles.Contains(path);
+                bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid), copy = hotFiles.Count > 0 && hotFiles.Contains(LastPart(path));
                 // Opened in a way that creates or overwrites the file. Windows does not always report the writes themselves.
                 int how = (*(int*)(d + (version == 0 ? 24 : 20)) >> 24) & 0xFF;
                 if (isOut && how != 1) Tainted(pid, path);
@@ -551,9 +553,11 @@ namespace Straznik
         private void Tainted(int pid, string path)
         {
             if (hotFiles.Count > 5000) hotFiles.Clear();
-            hotFiles.Add(path);
+            hotFiles.Add(LastPart(path));
             Put(What.Wrote, pid, 0, path, null);
         }
+
+        private static string LastPart(string p) { return p.Substring(p.LastIndexOf('\\') + 1); }
 
         private static bool Owner(int pid, Sensitive s)
         {

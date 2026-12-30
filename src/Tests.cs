@@ -557,6 +557,7 @@ namespace Straznik
             ProgramFacts me = Facts.OfFile(Sys.PathOf(self)), win = Facts.OfFile(Path.Combine(Sys.WindowsDir, "explorer.exe"));
             Check("system: this build is unsigned, Explorer is part of Windows", !me.Signed && win.Signed && win.Windows);
             Check("system: Windows files are recognised by their catalog signature (" + win.Signature + ")", win.Signature.StartsWith("valid: Microsoft Windows"));
+            Check("system: short and long file names are the same file", Sys.LongPath(@"C:\PROGRA~1").Equals(@"C:\Program Files", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(@"C:\PROGRA~1"));
             Check("system: esentutl is a copying tool", Facts.OfFile(Path.Combine(Environment.SystemDirectory, "esentutl.exe")).Tool);
             Check("system: command line of this process", (Sys.CommandLine(self) ?? "").Contains("--selftest"));
             t.Info("microphones: " + MicCover.Count() + ", camera devices: " + Devices.Cameras().Count + ", microphone devices: " + Devices.Microphones().Count);
@@ -666,7 +667,7 @@ namespace Straznik
                     a = Decoy.Start(one, fake, beat, "thief"); a.WaitForExit(5000); Thread.Sleep(500);
                     b = Decoy.Start(two, beat + ".copy", Path.Combine(dir, "relay2.txt"), "read");
                     t.Check("relay: the program that picks up the stolen copy is frozen", Wait(delegate { lock (got) return got.Any(i => i.Program.Path == two && i.Frozen); }, 8000));
-                    t.Info("copies followed: " + g.Copies);
+                    lock (got) t.Info("copies followed: " + g.Copies + ", the first program was detected: " + got.Any(i => i.Program.File == "thief.exe"));
                 }
                 finally { Finish(one, a); Finish(two, b); }
         }

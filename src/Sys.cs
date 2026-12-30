@@ -63,6 +63,17 @@ namespace Straznik
             return d;
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetLongPathNameW(string shortPath, StringBuilder longPath, int max);
+
+        public static string LongPath(string p)
+        {
+            if (p.IndexOf('~') < 0) return p;
+            StringBuilder b = new StringBuilder(2048);
+            int n = GetLongPathNameW(p, b, b.Capacity);
+            return n > 0 && n < b.Capacity ? b.ToString() : p;
+        }
+
         public static string PathOf(int pid)
         {
             if (pid <= 4) return null;
