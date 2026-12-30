@@ -1,6 +1,6 @@
 # Straznik
 
-A small open-source Windows tool that shows when desktop apps carry hidden device-inspection modules, and stops programs that behave like data stealers.
+A small open-source Windows tool that shows when desktop apps carry hidden device-inspection modules, stops programs that behave like data stealers or ransomware, and asks you every time something wants your camera or microphone.
 
 *Straznik (Polish: strażnik) means "guard".*
 
@@ -28,11 +28,26 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 |---|---|---|
 | **App scan** | Looks for encrypted files whose contents cannot be checked (also inside `app.asar`), for code that reads many kinds of computer data, and for known anti-fraud services. | no |
 | **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
-| **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data. Freezes high-risk programs and writes a report explaining why. | yes |
+| **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data, and programs that encrypt your files. Freezes high-risk programs and writes a report explaining why. | yes |
+| **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
+| **Decoy files** | Two hidden files in Documents that no program needs. Whoever opens them is searching your files. | yes |
+| **Autostart watch** | Tells you about new startup entries, services, scheduled tasks and browser extensions. | no* |
+| **Clipboard watch** | Warns when a copied wallet address or Polish account number is swapped for another one by a different program. | no |
 | **Live view** | Shows which programs read computer identifiers from the registry or through WMI. | yes |
-| **Block from internet** | Cuts an app off with a Windows Firewall rule. One click undoes it. | yes |
+| **Block from internet** | Cuts an app off with a Windows Firewall rule and renews the block after the app updates. One click undoes it. | yes |
 
-Watching and protection work only while Straznik is running. Straznik sends nothing anywhere and has no telemetry. Results stay in the `data` folder next to the program.
+\* Without administrator rights some scheduled tasks are not visible.
+
+Everything works only while Straznik is running, so you can install it and let it start with Windows. Straznik has no telemetry and sends nothing on its own. The only online feature is a button that opens VirusTotal in your browser with the fingerprint of a suspicious file, after asking you. Results stay in the `data` folder next to the program. The window is available in English and Polish.
+
+### Camera and microphone
+
+1. The microphone is muted in Windows as long as nobody has your permission.
+2. When a program starts using the camera or microphone, Windows records it. Straznik sees the record, freezes the program and asks you.
+3. **Allow this time**: the program continues. When it stops using the device for 10 seconds, the permission ends and the next use asks again.
+4. **Deny**, or no answer within a minute: a program that wanted the microphone hears silence. A program that wanted the camera loses it, because Straznik disconnects the camera for a moment.
+
+There is also a mode that turns the devices off completely, like Device Manager does, for as long as Straznik is running.
 
 ### Scan ratings
 
@@ -48,30 +63,53 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 | Reads a messenger session (Discord, Telegram, Signal) | +50 |
 | Reads SSH keys, saved tool credentials or a password database | +45 |
 | Reads another kind of secret as well | +20 each |
+| Opens a decoy file | +70 |
+| Starts a browser under remote control on your real profile | +60 |
+| Turns three or more documents into unreadable, encrypted data | +60 |
+| Changes 40 or more documents or photos within a minute | +30 |
 | Sends data after reading a secret | +20 |
 | Reads 40 or more documents or photos within a minute | +30 |
 | Sends enough data to contain the documents it read | +25 |
 | A sample of those files contains ID, card or account numbers, keys or passwords | +30 |
 | Has no valid digital signature | +20 |
-| Is a script interpreter (PowerShell, Python, Node...) | +20 |
-| Runs from Downloads or a temporary folder | +15 |
+| Is a script interpreter (PowerShell, Python, Node...) or a Windows copying tool | +20 |
+| Runs from Downloads, a temporary folder or an unprotected folder inside Windows | +15 |
 | Has a valid digital signature | -10 |
 
 - **Freezing is reversible.** The program is paused and its network access is blocked. You decide whether to end it or to restore it and trust it.
 - Browsers may read their own passwords, and SSH tools their own keys, but only if they are signed or installed where only an administrator can write. A renamed `chrome.exe` does not pass.
-- Signed programs are never frozen for documents alone, unless they run from Downloads or a temporary folder. Windows components are never frozen.
+- Signed programs are never frozen just for reading documents, unless they run from Downloads or a temporary folder. Windows components are left alone, but only if Microsoft's signature confirms what they are.
+- A program that uses a script or a Windows tool to do the copying is rated as if it had read the files itself. A program that picks up a copy made by another one is rated the same way.
+- Interpreters can be allowed once, but never trusted for good, because any script could then use that trust.
+- If Windows stops delivering events, Straznik notices within seconds, tells you and starts again.
 - Samples are checked on your computer. Reports say *what kind* of data was found and never include the data itself.
 - Automatic freezing can be turned off, which leaves warnings and reports.
 
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests a decoy got about 3 KB out, and simulated ransomware destroyed 25 of 300 files before it was stopped. Keep backups.
+- **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
-- It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed. For example, one that passes data to a second program is not linked to it.
+- It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed.
+- It does not see code injected into a program that is allowed to read the data, such as your browser.
 - The live view does not see direct Windows API or TPM calls, and the scan does not see code an app downloads at run time.
 - A program that already has administrator rights can turn Straznik off.
 - It is not an antivirus. Keep yours on.
+
+## Install
+
+Download `Straznik.exe` from [Releases](https://github.com/Grypa-JJ/straznik/releases), start it and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.
+
+The file is not signed with a paid certificate, so Windows may warn that the publisher is unknown. To check that it was built from this source code by GitHub Actions:
+
+```powershell
+gh attestation verify Straznik.exe --repo Grypa-JJ/straznik
+```
+
+Uninstall it in Straznik's settings or in the Windows list of apps. That removes the program, its settings, reports, decoy files and firewall rules.
+
+**First days:** consider turning off "Freeze high-risk programs automatically" for a day or two, to see whether it complains about programs you use.
 
 ## Build and run
 
@@ -97,9 +135,9 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 .\Straznik.exe --admintest --out admintest.txt
 ```
 
-`--selftest` needs no special rights and changes nothing. `--admintest` must run as administrator: it starts a harmless decoy that reads a fake password file and sends zeros to an address that leads nowhere, checks that the decoy is frozen and blocked, and removes everything it created. Both run on GitHub Actions for every change.
+`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
 
-The scanner was also run on more than 20 real apps. It has not been run against the original `umber-finch.bin`, only against similar test files.
+**Not verified:** the camera and microphone lock was tested with a simulated device record and a real process, not yet with a physical camera and microphone. The scanner was run on more than 20 real apps, but never on the original `umber-finch.bin`, only on similar test files.
 
 ## Who made it
 

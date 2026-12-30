@@ -38,6 +38,7 @@ namespace Straznik
 
         private readonly Dictionary<int, Case> cases = new Dictionary<int, Case>();
         private readonly Dictionary<string, Taint> taints = new Dictionary<string, Taint>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, KeyValuePair<int, DateTime>> early = new Dictionary<string, KeyValuePair<int, DateTime>>(StringComparer.OrdinalIgnoreCase);   // files created before the first read
         private readonly Dictionary<string, DateTime> warned = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, bool> once = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private readonly Func<int, ProgramFacts> facts;
@@ -120,7 +121,12 @@ namespace Straznik
                 c.Secrets[s.Kind] = s.Kind == Kind.Decoy ? L.T("Opened a decoy file made by Straznik. Ordinary programs have no reason to touch it.")
                     : s.Kind == Kind.Remote ? L.F("Started {0} under remote control, which gives access to the passwords and logins saved in it.", s.Label)
                     : L.F("Reads data that belongs to other programs: {0}. This program should not need it.", L.T(s.Label));
-                if (s.Kind != Kind.Decoy && s.Kind != Kind.Remote && c.StolenLabel == null) { c.StolenKind = s.Kind; c.StolenLabel = L.T(s.Label); }
+                if (s.Kind != Kind.Decoy && s.Kind != Kind.Remote && c.StolenLabel == null)
+                {
+                    c.StolenKind = s.Kind; c.StolenLabel = L.T(s.Label);
+                    // Copying opens the target first and reads the source second.
+                    foreach (string f in early.Where(x => x.Value.Key == pid).Select(x => x.Key).ToArray()) { early.Remove(f); Wrote(pid, f, now); }
+                }
                 anySecrets = true;
             }
             if (!c.SecretFiles.Contains(path) && c.SecretFiles.Count < 200) c.SecretFiles.Add(path);
@@ -158,7 +164,7 @@ namespace Straznik
         public void Wrote(int pid, string path, DateTime now)
         {
             Case c;
-            if (!cases.TryGetValue(pid, out c) || c.StolenLabel == null) return;
+            if (!cases.TryGetValue(pid, out c) || c.StolenLabel == null) { if (early.Count < 2000) early[path] = new KeyValuePair<int, DateTime>(pid, now); return; }
             Taint t = new Taint(); t.Pid = pid; t.From = c.P.File; t.Kind = c.StolenKind; t.Label = c.StolenLabel; t.At = now;
             taints[path] = t;
         }
@@ -182,6 +188,7 @@ namespace Straznik
                 if (kv.Value.Secrets.Count > 0) any = true;
             }
             anySecrets = any;
+            if (early.Count > 0) foreach (string k in early.Where(x => now - x.Value.Value > MassWindow).Select(x => x.Key).ToArray()) early.Remove(k);
             if (taints.Count > 0) foreach (string k in taints.Where(x => now - x.Value.At > CaseLife).Select(x => x.Key).ToArray()) taints.Remove(k);
         }
 
@@ -348,6 +355,7 @@ namespace Straznik
         private volatile bool ended;
         public long Events, Dropped;
         public int Restarts;
+        public int Copies { get { return hotFiles.Count; } }
         public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
 
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
@@ -502,6 +510,9 @@ namespace Straznik
                 Sensitive s = FileRules.Classify(path);
                 if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; }
                 bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid), copy = hotFiles.Count > 0 && hotFiles.Contains(path);
+                // Opened in a way that creates or overwrites the file. Windows does not always report the writes themselves.
+                int how = (*(int*)(d + (version == 0 ? 24 : 20)) >> 24) & 0xFF;
+                if (isOut && how != 1) Tainted(pid, path);
                 if (s == null && !isOut && !copy) return;
                 f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy;
                 if (open.Count > 100000) open.Clear();

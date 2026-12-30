@@ -1,0 +1,32 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        shell: powershell
+        run: |
+          ./build.ps1
+          $p = Start-Process .\Straznik.exe -ArgumentList '--selftest','--out','result.txt' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); exit 1 }
+          Get-Content result.txt -Encoding UTF8
+          if ($p.ExitCode -ne 0) { exit 1 }
+          "$((Get-FileHash Straznik.exe -Algorithm SHA256).Hash.ToLower())  Straznik.exe" | Out-File Straznik.exe.sha256 -Encoding ascii
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: Straznik.exe
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Straznik.exe Straznik.exe.sha256 --prerelease --title "Straznik $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md

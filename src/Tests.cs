@@ -320,6 +320,8 @@ namespace Straznik
             Check("chain: data sent by a helper counts for the program that read the secrets", a.Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Sent == 50000));
             a = Team(bad, null, Prog("sender.exe", false, false), delegate(GuardEngine e) { e.Read(7, ChromeLogins, s, T0); e.Wrote(7, "t.bin", T0); e.ReadCopy(9, "T.BIN", T0.AddSeconds(30)); });
             Check("chain: whoever reads the stolen copy is caught too", a.Any(i => i.Pid == 9 && i.Risk == Risk.Block && i.Reasons[0].Text.Contains("copy made by x.exe")));
+            a = Team(bad, null, Prog("sender.exe", false, false), delegate(GuardEngine e) { e.Wrote(7, "t.bin", T0); e.Read(7, ChromeLogins, s, T0); e.ReadCopy(9, "t.bin", T0.AddSeconds(30)); });
+            Check("chain: also when the copy was created before the first read", a.Any(i => i.Pid == 9 && i.Risk == Risk.Block));
             a = Team(good, null, bad, delegate(GuardEngine e) { e.Wrote(7, "t.bin", T0); e.ReadCopy(9, "t.bin", T0); });
             Check("chain: ordinary files passed between programs are ignored", a.Count == 0);
             a = Play(ps, false, null, delegate(GuardEngine e) { e.AllowOnce(7, ps.Path); Touch(e, ChromeLogins, 0); });
@@ -664,6 +666,7 @@ namespace Straznik
                     a = Decoy.Start(one, fake, beat, "thief"); a.WaitForExit(5000); Thread.Sleep(500);
                     b = Decoy.Start(two, beat + ".copy", Path.Combine(dir, "relay2.txt"), "read");
                     t.Check("relay: the program that picks up the stolen copy is frozen", Wait(delegate { lock (got) return got.Any(i => i.Program.Path == two && i.Frozen); }, 8000));
+                    t.Info("copies followed: " + g.Copies);
                 }
                 finally { Finish(one, a); Finish(two, b); }
         }
