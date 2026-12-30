@@ -42,12 +42,16 @@ Everything works only while Straznik is running, so you can install it and let i
 
 ### Camera and microphone
 
+This is off at first. Choose **Ask me every time** in the Camera and microphone tab.
+
 1. The microphone is muted in Windows as long as nobody has your permission.
 2. When a program starts using the camera or microphone, Windows records it. Straznik sees the record, freezes the program and asks you.
 3. **Allow this time**: the program continues. When it stops using the device for 10 seconds, the permission ends and the next use asks again.
 4. **Deny**, or no answer within a minute: a program that wanted the microphone hears silence. A program that wanted the camera loses it, because Straznik disconnects the camera for a moment.
 
 There is also a mode that turns the devices off completely, like Device Manager does, for as long as Straznik is running.
+
+Permission is given to a program, not to a website: if you allow your browser, Straznik cannot tell which page is using the camera. The browser asks about that itself.
 
 ### Scan ratings
 
@@ -88,8 +92,8 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests a decoy got about 3 KB out, and simulated ransomware destroyed 25 of 300 files before it was stopped. Keep backups.
-- **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. Parts of Windows are not frozen, only reported.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 3 to 7 KB out, and simulated ransomware destroyed 18 to 27 of 300 files before it was stopped. Keep backups.
+- **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. The record is also kept where ordinary programs can change it, so malware written to fool Straznik could hide its use of the camera. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
 - It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed.
 - It does not see code injected into a program that is allowed to read the data, such as your browser.
@@ -133,9 +137,10 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 ```powershell
 .\Straznik.exe --selftest --out selftest.txt
 .\Straznik.exe --admintest --out admintest.txt
+.\Straznik.exe --admintest --part ransomware --out ransomware.txt
 ```
 
-`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
+`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, ransomware, health, system or install. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
 
 **Not verified:** the camera and microphone lock was tested with a simulated device record and a real process, not yet with a physical camera and microphone. The scanner was run on more than 20 real apps, but never on the original `umber-finch.bin`, only on similar test files.
 

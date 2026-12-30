@@ -24,9 +24,9 @@ jobs:
       - name: Run
         shell: powershell
         run: |
-          $a = if ('${{ matrix.part }}' -eq 'selftest') { @('--selftest') } else { @('--admintest', '--part', '${{ matrix.part }}') }
-          $p = Start-Process .\Straznik.exe -ArgumentList ($a + @('--out', 'result.txt')) -PassThru
+          $a = if ('${{ matrix.part }}' -eq 'selftest') { '--selftest --out result.txt' } else { '--admintest --part ${{ matrix.part }} --out result.txt' }
+          $p = Start-Process .\Straznik.exe -ArgumentList $a -PassThru
           $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
           Get-Content result.txt -Encoding UTF8
           exit $p.ExitCode
