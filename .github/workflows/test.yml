@@ -8,14 +8,20 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [selftest, admintest]
     steps:
       - uses: actions/checkout@v4
       - name: Build
         shell: powershell
         run: ./build.ps1
-      - name: Self-test
+      - name: Run ${{ matrix.mode }}
         shell: powershell
         run: |
-          $p = Start-Process .\Straznik.exe -ArgumentList '--selftest','--out','testy.txt' -Wait -PassThru
-          Get-Content testy.txt -Encoding UTF8
+          $p = Start-Process .\Straznik.exe -ArgumentList '--${{ matrix.mode }}','--out','result.txt' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
+          Get-Content result.txt -Encoding UTF8
           exit $p.ExitCode

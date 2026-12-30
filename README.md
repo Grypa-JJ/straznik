@@ -1,88 +1,108 @@
-# Strażnik
+# Straznik
 
-Mały program dla Windows, który pokazuje, czy zainstalowane aplikacje mają ukryte moduły sprawdzające Twój komputer, i pozwala odciąć taką aplikację od internetu.
+A small open-source Windows tool that shows when desktop apps carry hidden device-inspection modules, and stops programs that behave like data stealers.
 
-*[English summary below](#english)*
+*Straznik (Polish: strażnik) means "guard".*
 
-## Dlaczego powstał
+## Why it exists
 
-W grudniu 2026 badacze znaleźli w aplikacji Claude Desktop (Anthropic) zaszyfrowany plik `umber-finch.bin`. Był to moduł sprawdzający komputer, o którym użytkownicy nie zostali wcześniej poinformowani. Strażnik powstał po to, żeby następny taki moduł, w dowolnej aplikacji, dało się zauważyć samemu.
+In December 2026, researchers found an encrypted file called `umber-finch.bin` inside Claude Desktop, an app made by Anthropic. It was a module that inspected the computer, and users had not been told about it beforehand. Straznik was written so that the next module like this, in any app, can be noticed by the people who run it.
 
-**Co potwierdziło Anthropic** ([oświadczenie](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude)):
+**What Anthropic confirmed** ([statement](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude)):
 
-- Był to test przeciw nadużyciom, prowadzony od 15 do 27 grudnia 2026 na mniej niż 10% kont Free, Pro, Max i Ultra.
-- Zbierał między innymi identyfikatory komputera, numery seryjne sprzętu i klucze publiczne TPM (haszowane), dane o podzespołach, stan szyfrowania dysku i antywirusa, informację o VPN lub proxy oraz o zdalnym dostępie.
-- Według firmy test nie czytał czatów, dokumentów ani wpisywanego tekstu. Firma przyznała też, że kod był szerszy, niż wymagał tego test.
-- Test wyłączono, kod usunięto z aplikacji (wersja stabilna od 20.3155.2), a zebrane dane są usuwane.
+- It was a fraud prevention test that ran from December 15 to 27, 2026 on fewer than 10% of Free, Pro, Max and Ultra accounts.
+- It collected, among other things, machine IDs, hardware serial numbers and TPM public keys (hashed), hardware models, disk encryption and antivirus status, VPN or proxy use, and whether the computer was accessed remotely.
+- The company says the test did not read chats, documents or anything users typed. It also says the code was broader than the test required.
+- The test was turned off, the code was removed (stable version 20.3155.2 and later), and the collected data is being deleted.
 
-**Co ustalili badacze** ([raport LiteLoaderCC](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/main/README.en.md)):
+**What researchers found** ([LiteLoaderCC report](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/main/README.en.md)):
 
-- Klucz do odszyfrowania modułu przychodził z serwera. Po uruchomieniu poza aplikacją moduł wykonał 153 zapytania do systemu i przygotował raport ze 136 polami.
-- To pokazuje, co moduł *potrafił*, a nie co wysłano z komputerów prawdziwych użytkowników. Autorzy raportu sami to zaznaczają.
+- The key that decrypts the module came from the server. Run outside the app, the module made 153 system queries and produced a report with 136 fields.
+- This shows what the module *could* do, not what was sent from real users' computers. The authors say so themselves.
 
-**Czego nie wiadomo:** które konta objął test i jakie dokładnie dane trafiły z nich na serwer.
+**What is not known:** which accounts were included, and exactly which data reached the server from them.
 
-## Co robi
+## What it does
 
-| Funkcja | Jak działa |
+| Feature | How it works | Administrator |
+|---|---|---|
+| **App scan** | Looks for encrypted files whose contents cannot be checked (also inside `app.asar`), for code that reads many kinds of computer data, and for known anti-fraud services. | no |
+| **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
+| **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data. Freezes high-risk programs and writes a report explaining why. | yes |
+| **Live view** | Shows which programs read computer identifiers from the registry or through WMI. | yes |
+| **Block from internet** | Cuts an app off with a Windows Firewall rule. One click undoes it. | yes |
+
+Watching and protection work only while Straznik is running. Straznik sends nothing anywhere and has no telemetry. Results stay in the `data` folder next to the program.
+
+### Scan ratings
+
+**Green**: nothing suspicious. **Yellow**: worth a look. **Red**: traces of a known module, or an encrypted file next to code that reads many kinds of data. Yellow does not mean danger: Chrome and Edge get it too, because they contain such code for normal reasons.
+
+### How file protection decides
+
+Each reason adds points. A warning appears from 50 points, and the program is frozen from 80.
+
+| What the program does | Points |
 |---|---|
-| **Skan aplikacji** | Szuka zaszyfrowanych plików, których zawartości nie da się sprawdzić (także wewnątrz `app.asar`), oraz plików sięgających po wiele rodzajów danych o komputerze. |
-| **Obserwowanie** | Po aktualizacji zaznaczonej aplikacji skanuje ją ponownie i powiadamia, jeśli przybyło coś podejrzanego. Działa, dopóki Strażnik jest uruchomiony. |
-| **Podgląd na żywo** | Pokazuje, który program czyta identyfikatory komputera z rejestru lub pyta o nie WMI. Wymaga administratora. |
-| **Odcięcie od internetu** | Dodaje regułę Zapory Windows dla wybranej aplikacji. Można ją cofnąć jednym przyciskiem. Wymaga administratora. |
+| Reads another program's browser passwords, cookies or a crypto wallet | +60 |
+| Reads a messenger session (Discord, Telegram, Signal) | +50 |
+| Reads SSH keys, saved tool credentials or a password database | +45 |
+| Reads another kind of secret as well | +20 each |
+| Sends data after reading a secret | +20 |
+| Reads 40 or more documents or photos within a minute | +30 |
+| Sends enough data to contain the documents it read | +25 |
+| A sample of those files contains ID, card or account numbers, keys or passwords | +30 |
+| Has no valid digital signature | +20 |
+| Is a script interpreter (PowerShell, Python, Node...) | +20 |
+| Runs from Downloads or a temporary folder | +15 |
+| Has a valid digital signature | -10 |
 
-Oceny: **zielony** to nic podejrzanego, **żółty** to „warto się przyjrzeć”, **czerwony** to ślad znanego modułu albo zaszyfrowany plik obok kodu, który czyta wiele danych. Żółty nie oznacza zagrożenia: Chrome i Edge też go dostają, bo mają taki kod z normalnych powodów.
+- **Freezing is reversible.** The program is paused and its network access is blocked. You decide whether to end it or to restore it and trust it.
+- Browsers may read their own passwords, and SSH tools their own keys, but only if they are signed or installed where only an administrator can write. A renamed `chrome.exe` does not pass.
+- Signed programs are never frozen for documents alone, unless they run from Downloads or a temporary folder. Windows components are never frozen.
+- Samples are checked on your computer. Reports say *what kind* of data was found and never include the data itself.
+- Automatic freezing can be turned off, which leaves warnings and reports.
 
-Strażnik niczego nigdzie nie wysyła i nie łączy się z siecią. Wyniki zapisuje w folderze `dane` obok programu.
+## What it cannot do
 
-## Czego nie potrafi
+- **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen.
+- It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
+- It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed. For example, one that passes data to a second program is not linked to it.
+- The live view does not see direct Windows API or TPM calls, and the scan does not see code an app downloads at run time.
+- A program that already has administrator rights can turn Straznik off.
+- It is not an antivirus. Keep yours on.
 
-- **Nie blokuje samego odczytu danych.** Do tego potrzebny jest sterownik jądra podpisany przez Microsoft. Strażnik wykrywa, ostrzega i odcina od sieci.
-- Podgląd na żywo nie widzi bezpośrednich wywołań funkcji Windows (np. `GetSystemFirmwareTable`) ani rozmów z TPM.
-- Nie sprawdza kodu, który aplikacja pobiera z serwera dopiero po uruchomieniu.
-- Zielony wynik nie jest gwarancją. Moduł ukryty w inny sposób może zostać przeoczony.
-- To nie jest antywirus.
+## Build and run
 
-**Stan projektu:** wersja 0.1. Skaner jest przetestowany na próbnych modułach i na ponad 20 prawdziwych aplikacjach. Podgląd na żywo i blokada sieci mają na razie tylko testy bez uprawnień administratora. Na oryginalnym pliku `umber-finch.bin` program nie był sprawdzany.
-
-## Instalacja
-
-Potrzebny jest 64-bitowy Windows 10 lub 11. Program buduje się kompilatorem wbudowanym w Windows, bez pobierania czegokolwiek więcej:
+You need 64-bit Windows 10 or 11. The build uses the C# compiler that ships with Windows and downloads nothing.
 
 ```powershell
 git clone https://github.com/Grypa-JJ/straznik.git
+cd straznik
+powershell -ExecutionPolicy Bypass -File build.ps1
+.\Straznik.exe
 ```
+
+Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File straznik\build.ps1
+.\Straznik.exe --scan "C:\Program Files\SomeApp" --out report.txt
 ```
 
-Potem uruchom `Straznik.exe`. Program można też wywołać z wiersza poleceń:
+### Tests
 
 ```powershell
-.\Straznik.exe --scan "C:\Program Files\Aplikacja" --out raport.txt
+.\Straznik.exe --selftest --out selftest.txt
+.\Straznik.exe --admintest --out admintest.txt
 ```
 
-Kod wyjścia: 0 zielony, 1 żółty, 2 czerwony, 3 błąd. Testy uruchamia `.\Straznik.exe --selftest --out testy.txt`.
+`--selftest` needs no special rights and changes nothing. `--admintest` must run as administrator: it starts a harmless decoy that reads a fake password file and sends zeros to an address that leads nowhere, checks that the decoy is frozen and blocked, and removes everything it created. Both run on GitHub Actions for every change.
 
-## Kto to zrobił
+The scanner was also run on more than 20 real apps. It has not been run against the original `umber-finch.bin`, only against similar test files.
 
-Pomysł: [Grypa-JJ](https://github.com/Grypa-JJ). Kod i opis napisał Claude, czyli model firmy Anthropic, której dotyczy ta sprawa. Warto to wiedzieć przy ocenie projektu; kod jest otwarty, więc można go sprawdzić. Projekt nie jest powiązany z Anthropic ani przez Anthropic zatwierdzony.
+## Who made it
 
-Licencja: [MIT](LICENSE).
+Idea: [Grypa-JJ](https://github.com/Grypa-JJ). The code and this text were written by Claude, a model made by Anthropic, the company this story is about. That is worth knowing when you judge the project; the code is open, so you can check it. The project is not affiliated with or endorsed by Anthropic.
 
----
-
-## English
-
-Strażnik ("guard") is a small open-source Windows tool that helps you notice hidden device-inspection modules inside desktop apps.
-
-**Why it exists.** In December 2026, researchers found an encrypted file, `umber-finch.bin`, in Anthropic's Claude Desktop. Anthropic [confirmed](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) it was a fraud prevention test that ran from December 15 to 27 on fewer than 10% of Free, Pro, Max and Ultra accounts. The company says it did not read chats, documents or typed text, acknowledges the code was broader than the test required, and has removed it. [Independent analysis](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/main/README.en.md) counted 153 system queries and a 136-field report in an offline run, which shows what the module could do, not what was collected from real users.
-
-**What it does.** Scans apps for encrypted, uninspectable files (including inside `app.asar`) and for code that reads many kinds of device data; rescans watched apps after updates; shows live which programs read machine identifiers through the registry or WMI (admin); blocks an app's outbound traffic with Windows Firewall rules (admin). It sends nothing anywhere.
-
-**What it cannot do.** It does not block the reads themselves (that needs a signed kernel driver), cannot see direct API or TPM calls, and cannot inspect code downloaded at runtime. A green result is not a guarantee. Version 0.1: live view and firewall blocking have only been tested without admin rights, and the tool has not been run against the original `umber-finch.bin`.
-
-**Build.** Run `build.ps1`; it uses the C# compiler that ships with Windows. The interface is in Polish.
-
-**Authorship.** Idea by Grypa-JJ; code and text written by Claude, a model made by Anthropic, the company this story is about. Not affiliated with or endorsed by Anthropic. MIT licensed.
+License: [MIT](LICENSE).

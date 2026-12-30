@@ -43,6 +43,26 @@ namespace Straznik
                 return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int QueryDosDeviceW(string name, StringBuilder target, int max);
+        private static Dictionary<string, string> drives;
+        private static DateTime drivesAt;
+
+        // Device name (\Device\HarddiskVolume3) -> drive letter (C:).
+        public static Dictionary<string, string> Drives()
+        {
+            Dictionary<string, string> d = drives;
+            if (d != null && DateTime.Now - drivesAt < TimeSpan.FromMinutes(1)) return d;
+            d = new Dictionary<string, string>();
+            for (char c = 'A'; c <= 'Z'; c++)
+            {
+                StringBuilder b = new StringBuilder(1024);
+                if (QueryDosDeviceW(c + ":", b, b.Capacity) != 0) d[b.ToString()] = c + ":";
+            }
+            drivesAt = DateTime.Now; drives = d;
+            return d;
+        }
+
         public static string PathOf(int pid)
         {
             if (pid <= 4) return null;
@@ -68,7 +88,7 @@ namespace Straznik
             finally { CloseHandle(h); }
         }
 
-        // Aktywne połączenia z internetem według procesu (bez połączeń wewnątrz komputera).
+        // Active internet connections per process (without connections inside the computer).
         public static Dictionary<int, int> Connections()
         {
             Dictionary<int, int> res = new Dictionary<int, int>();
@@ -102,11 +122,11 @@ namespace Straznik
 
         private static readonly Regex VersionPart = new Regex(@"^(app-)?v?\d+(\.\d+)+.*$|^[0-9a-f]{8,}$", RegexOptions.IgnoreCase);
 
-        // Klucz bez numeru wersji, żeby po aktualizacji porównać tę samą aplikację.
+        // A key without the version number, so the same app can be compared after an update.
         public static string KeyFor(string root, string exe)
         {
             string pkg = PackageName(root);
-            if (pkg != null) return "pakiet:" + pkg.ToLowerInvariant();
+            if (pkg != null) return "package:" + pkg.ToLowerInvariant();
             string[] parts = root.TrimEnd('\\').Split('\\');
             for (int i = 0; i < parts.Length; i++) if (VersionPart.IsMatch(parts[i])) parts[i] = "_";
             return (string.Join("\\", parts) + "\\" + (exe == null ? "" : Path.GetFileName(exe))).ToLowerInvariant();
@@ -132,7 +152,7 @@ namespace Straznik
             return Path.GetDirectoryName(exe);
         }
 
-        // Folderów takich jak Pulpit czy Pobrane nie skanujemy jako "aplikacji".
+        // Folders such as Desktop or Downloads are not scanned as "apps".
         private static bool Unsuitable(string root)
         {
             if (string.IsNullOrEmpty(root) || root.Length <= 3) return true;
@@ -200,7 +220,7 @@ namespace Straznik
             return n.IndexOf(file, StringComparison.OrdinalIgnoreCase) >= 0 ? n : n + " (" + file + ")";
         }
 
-        // ---- podpis cyfrowy ----
+        // ---- digital signature ----
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct FileInfoW { public uint cb; public string path; public IntPtr h; public IntPtr subject; }
         [StructLayout(LayoutKind.Sequential)]
@@ -225,25 +245,25 @@ namespace Straznik
                 t.cb = (uint)Marshal.SizeOf(typeof(TrustData)); t.ui = 2; t.choice = 1; t.file = pf; t.flags = 0x1000;
                 Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
                 int rc = WinVerifyTrust(new IntPtr(-1), ref action, ref t);
-                if (rc == unchecked((int)0x800B0100)) return "brak podpisu";
-                if (rc != 0) return "NIEPRAWIDŁOWY (0x" + rc.ToString("X8") + ")";
+                if (rc == unchecked((int)0x800B0100)) return "no signature";
+                if (rc != 0) return "INVALID (0x" + rc.ToString("X8") + ")";
                 using (X509Certificate2 c = new X509Certificate2(X509Certificate.CreateFromSignedFile(exe)))
-                    return "prawidłowy: " + c.GetNameInfo(X509NameType.SimpleName, false);
+                    return "valid: " + c.GetNameInfo(X509NameType.SimpleName, false);
             }
             catch (CryptographicException) { return "nieznany"; }
             finally { Marshal.DestroyStructure(pf, typeof(FileInfoW)); Marshal.FreeHGlobal(pf); }
         }
     }
 
-    // Blokada ruchu wychodzącego przez wbudowaną Zaporę Windows. Dodawanie i usuwanie wymaga administratora.
+    // Blocks outgoing traffic with the built-in Windows Firewall. Adding and removing rules requires administrator rights.
     public static class Firewall
     {
-        public const string Prefix = "Strażnik: ";
+        public const string Prefix = "Straznik: ";
         private const int MaxExe = 60;
 
         private static dynamic Policy() { return Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)); }
 
-        // Ścieżki programów odciętych przez Strażnika.
+        // Paths of the programs cut off by Straznik.
         public static List<string> Blocked()
         {
             List<string> res = new List<string>();
@@ -272,20 +292,32 @@ namespace Straznik
         public static int Block(string root)
         {
             List<string> exes = ExesIn(root);
-            if (exes.Count == 0) throw new InvalidOperationException("W tym folderze nie ma żadnego programu.");
-            if (exes.Count > MaxExe) throw new InvalidOperationException("W tym folderze jest " + exes.Count + " programów. To za dużo na jedną blokadę.");
+            if (exes.Count == 0) throw new InvalidOperationException("There is no program in this folder.");
+            if (exes.Count > MaxExe) throw new InvalidOperationException("This folder contains " + exes.Count + " programs. That is too many for one block.");
             Unblock(root);
             dynamic rules = Policy().Rules;
-            foreach (string exe in exes)
-            {
-                dynamic r = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true));
-                r.Name = Prefix + exe;
-                r.Description = "Dodane przez program Strażnik. Usunięcie tej reguły przywraca dostęp do sieci.";
-                r.ApplicationName = exe;
-                r.Direction = 2; r.Action = 0; r.Profiles = 0x7FFFFFFF; r.Enabled = true;
-                rules.Add(r);
-            }
+            foreach (string exe in exes) AddRule(rules, exe);
             return exes.Count;
+        }
+
+        public static void BlockExe(string exe)
+        {
+            if (!Blocked().Contains(exe, StringComparer.OrdinalIgnoreCase)) AddRule(Policy().Rules, exe);
+        }
+
+        public static void UnblockExe(string exe)
+        {
+            if (Blocked().Contains(exe, StringComparer.OrdinalIgnoreCase)) Policy().Rules.Remove(Prefix + exe);
+        }
+
+        private static void AddRule(dynamic rules, string exe)
+        {
+            dynamic r = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true));
+            r.Name = Prefix + exe;
+            r.Description = "Added by Straznik. Removing this rule restores network access.";
+            r.ApplicationName = exe;
+            r.Direction = 2; r.Action = 0; r.Profiles = 0x7FFFFFFF; r.Enabled = true;
+            rules.Add(r);
         }
 
         public static int Unblock(string root)

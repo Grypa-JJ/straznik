@@ -11,15 +11,15 @@ using System.Web.Script.Serialization;
 
 namespace Straznik
 {
-    public enum Level { Zielony, Zolty, Czerwony }
+    public enum Level { Green, Yellow, Red }
 
     public sealed class FileInfoHit
     {
         public string Rel;
         public long Size;
         public string Sha = "";
-        public List<string> Hits = new List<string>();      // napisy z reguł
-        public List<string> Opaque = new List<string>();    // nieczytelne (zaszyfrowane) pliki: ten lub wewnątrz app.asar
+        public List<string> Hits = new List<string>();      // matched rule strings
+        public List<string> Opaque = new List<string>();    // unreadable (encrypted) files: this one or inside app.asar
     }
 
     public sealed class ScanResult
@@ -47,7 +47,7 @@ namespace Straznik
 
         private static readonly HashSet<string> CodeExt = Set(
             ".exe .dll .node .bin .wasm .asar .js .mjs .cjs .jsc .dat .sys .ocx .cpl .ps1 .bat .cmd .vbs .py .pyc .jar .so");
-        // Pliki, które z natury są skompresowane lub są tekstem; ich "losowość" nic nie znaczy.
+        // Files that are compressed or plain text by nature; their "randomness" means nothing.
         private static readonly HashSet<string> SkipEntropyExt = Set(
             ".exe .dll .node .sys .asar .js .mjs .cjs .json .css .html .htm .map .svg .txt .md .xml .png .jpg .jpeg .gif .webp .avif .ico " +
             ".mp3 .mp4 .m4a .ogg .opus .wav .webm .mkv .woff .woff2 .ttf .otf .zip .7z .rar .gz .br .zst .xz .cab .msi .msix .appx .nupkg " +
@@ -66,7 +66,7 @@ namespace Straznik
             int done = 0;
             object gate = new object();
             ParallelOptions po = new ParallelOptions();
-            // Połowa rdzeni, najwyżej 4: skan nie ma spowalniać pracy przy komputerze.
+            // Half the cores, at most 4: a scan must not slow the computer down.
             po.MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2));
             po.CancellationToken = ct;
             Parallel.ForEach(files, po, delegate(string f)
@@ -118,7 +118,7 @@ namespace Straznik
             using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
             {
                 h.Size = fs.Length;
-                if (fs.Length > MaxFileSize) { h.Hits.Add("(plik za duży, pominięty)"); return h; }
+                if (fs.Length > MaxFileSize) { h.Hits.Add("(file too large, skipped)"); return h; }
                 bool code = ext.Length == 0 || CodeExt.Contains(ext);
                 bool entropy = !SkipEntropyExt.Contains(ext) && fs.Length >= MinOpaque;
                 bool[] hits = new bool[Rules.Strings.Length];
@@ -146,14 +146,14 @@ namespace Straznik
             return h;
         }
 
-        // Dane zaszyfrowane są nieodróżnialne od losowych: każdy bajt pojawia się równie często.
-        // Test chi-kwadrat odróżnia je od danych tylko skompresowanych, które mają nierówny rozkład.
+        // Encrypted data looks random: every byte value is equally common.
+        // A chi-squared test tells it apart from merely compressed data, whose distribution is uneven.
         public static bool LooksEncrypted(long[] hist, long total, byte[] head)
         {
             if (total < MinOpaque || KnownFormat(head)) return false;
             double exp = total / 256.0, chi = 0;
             for (int i = 0; i < 256; i++) { double d = hist[i] - exp; chi += d * d / exp; }
-            return chi < 400;   // dla danych losowych około 255, odchylenie około 23
+            return chi < 400;   // about 255 for random data, standard deviation about 23
         }
 
         private static bool KnownFormat(byte[] h)
@@ -166,7 +166,7 @@ namespace Straznik
             return a.Substring(4).StartsWith("ftyp", StringComparison.Ordinal);
         }
 
-        // Aplikacje Electron pakują kod do app.asar; zaszyfrowany plik mógłby schować się w środku.
+        // Electron apps pack their code into app.asar; an encrypted file could hide inside.
         private static void ScanAsar(FileStream fs, string rel, FileInfoHit h, byte[] buf)
         {
             fs.Position = 0;
@@ -220,7 +220,7 @@ namespace Straznik
         public static HashSet<Cat> StrongCats(FileInfoHit f)
         {
             HashSet<Cat> s = new HashSet<Cat>();
-            foreach (string t in f.Hits) { Rule r; if (ByText.TryGetValue(t, out r) && !r.Slaby) s.Add(r.Cat); }
+            foreach (string t in f.Hits) { Rule r; if (ByText.TryGetValue(t, out r) && !r.Weak) s.Add(r.Cat); }
             return s;
         }
 
@@ -234,27 +234,27 @@ namespace Straznik
             foreach (FileInfoHit f in r.Files)
             {
                 HashSet<Cat> c = StrongCats(f);
-                if (c.Contains(Cat.Modul)) known.Add(f);
-                c.Remove(Cat.Modul);
-                if (c.Remove(Cat.Skrypt))
-                    fraud.Add(f.Rel + " (" + string.Join(", ", f.Hits.Where(t => ByText.ContainsKey(t) && ByText[t].Cat == Cat.Skrypt).ToArray()) + ")");
+                if (c.Contains(Cat.KnownModule)) known.Add(f);
+                c.Remove(Cat.KnownModule);
+                if (c.Remove(Cat.AntiFraud))
+                    fraud.Add(f.Rel + " (" + string.Join(", ", f.Hits.Where(t => ByText.ContainsKey(t) && ByText[t].Cat == Cat.AntiFraud).ToArray()) + ")");
                 opaque.AddRange(f.Opaque);
                 if (c.Count >= 3) wide.Add(f);
             }
             if (known.Count > 0)
-                r.Reasons.Add("Znaleziono ślad znanego modułu sprawdzania urządzenia: " + Join(known.Select(f => f.Rel)) + ".");
+                r.Reasons.Add("Found traces of a known device inspection module: " + Join(known.Select(f => f.Rel)) + ".");
             if (opaque.Count > 0)
-                r.Reasons.Add("Zaszyfrowane pliki, których zawartości nie da się sprawdzić: " + Join(opaque) + ".");
+                r.Reasons.Add("Encrypted files whose contents cannot be checked: " + Join(opaque) + ".");
             if (fraud.Count > 0)
-                r.Reasons.Add("Zawiera ustawienia lub adresy usługi antyfraudowej, która rozpoznaje urządzenie po cechach przeglądarki: " + Join(fraud)
-                    + ". Skan nie pokazuje, czy jest włączona ani co wysyła.");
+                r.Reasons.Add("Contains settings or addresses of an anti-fraud service that recognises a device by its browser traits: " + Join(fraud)
+                    + ". The scan cannot tell whether it is turned on or what it sends.");
             foreach (FileInfoHit f in wide)
-                r.Reasons.Add("Plik " + f.Rel + " potrafi czytać wiele rodzajów danych o komputerze: "
-                    + string.Join(", ", StrongCats(f).Where(c => c != Cat.Modul && c != Cat.Skrypt).Select(c => Rules.Nazwa(c)).ToArray()) + ".");
+                r.Reasons.Add("The file " + f.Rel + " is able to read many kinds of data about the computer: "
+                    + string.Join(", ", StrongCats(f).Where(c => c != Cat.KnownModule && c != Cat.AntiFraud).Select(c => Rules.Describe(c)).ToArray()) + ".");
 
-            if (known.Count > 0 || (opaque.Count > 0 && wide.Count > 0)) r.Level = Level.Czerwony;
-            else if (opaque.Count > 0 || wide.Count > 0 || fraud.Count > 0) r.Level = Level.Zolty;
-            else r.Level = Level.Zielony;
+            if (known.Count > 0 || (opaque.Count > 0 && wide.Count > 0)) r.Level = Level.Red;
+            else if (opaque.Count > 0 || wide.Count > 0 || fraud.Count > 0) r.Level = Level.Yellow;
+            else r.Level = Level.Green;
 
             if (prev == null) return;
             r.HadPrevious = true;
@@ -264,12 +264,12 @@ namespace Straznik
             {
                 FileInfoHit o; old.TryGetValue(f.Rel, out o);
                 if (o != null && o.Sha == f.Sha) continue;
-                foreach (string p in f.Opaque) if (o == null || !o.Opaque.Contains(p)) r.Changes.Add("Nowy zaszyfrowany plik: " + p);
+                foreach (string p in f.Opaque) if (o == null || !o.Opaque.Contains(p)) r.Changes.Add("New encrypted file: " + p);
                 HashSet<Cat> now = StrongCats(f);
                 if (o != null) now.ExceptWith(StrongCats(o));
                 if (now.Count > 0)
-                    r.Changes.Add((o == null ? "Nowy plik " : "Zmieniony plik ") + f.Rel + " sięga po: "
-                        + string.Join(", ", now.Select(c => Rules.Nazwa(c)).ToArray()));
+                    r.Changes.Add((o == null ? "New file " : "Changed file ") + f.Rel + " reaches for: "
+                        + string.Join(", ", now.Select(c => Rules.Describe(c)).ToArray()));
             }
         }
 
@@ -286,39 +286,39 @@ namespace Straznik
             b.AppendLine(r.Name);
             b.AppendLine(LevelText(r.Level));
             b.AppendLine();
-            if (r.Reasons.Count == 0) b.AppendLine("Nie znaleziono zaszyfrowanych modułów ani plików zbierających wiele danych o komputerze.");
+            if (r.Reasons.Count == 0) b.AppendLine("No encrypted modules or files that collect many kinds of computer data were found.");
             foreach (string s in r.Reasons) b.AppendLine("• " + s);
-            if (r.Level == Level.Zolty)
-                b.AppendLine("Żółty nie oznacza zagrożenia. Przeglądarki (Chrome, Edge) i programy firmowe mają taki kod z normalnych powodów.");
+            if (r.Level == Level.Yellow)
+                b.AppendLine("Yellow does not mean danger. Browsers (Chrome, Edge) and enterprise software contain such code for normal reasons.");
             if (r.HadPrevious)
             {
                 b.AppendLine();
-                b.AppendLine(r.Changes.Count == 0 ? "Od poprzedniego skanu nie przybyło nic podejrzanego." : "Zmiany od poprzedniego skanu:");
+                b.AppendLine(r.Changes.Count == 0 ? "Nothing suspicious was added since the previous scan." : "Changes since the previous scan:");
                 foreach (string s in r.Changes.Take(30)) b.AppendLine("• " + s);
             }
             b.AppendLine();
-            b.AppendLine("Szczegóły (sama obecność nazwy nie znaczy, że program jej używa):");
+            b.AppendLine("Details (a name being present does not mean the program uses it):");
             foreach (FileInfoHit f in r.Files.Where(x => x.Hits.Count > 0).OrderByDescending(x => StrongCats(x).Count).Take(40))
                 b.AppendLine("  " + f.Rel + ": " + string.Join(", ", f.Hits.ToArray()));
             b.AppendLine();
             b.AppendLine("Folder: " + r.Root);
-            b.AppendLine("Przejrzano plików: " + r.Files.Count + (r.Unreadable > 0 ? ", bez dostępu: " + r.Unreadable : "")
-                + (r.Truncated ? ". Uwaga: folder jest bardzo duży, sprawdzono tylko pierwsze " + MaxFiles + " plików" : "") + ".");
-            b.AppendLine("Skan: " + r.When.ToString("dd.MM.yyyy HH:mm"));
+            b.AppendLine("Files checked: " + r.Files.Count + (r.Unreadable > 0 ? ", no access: " + r.Unreadable : "")
+                + (r.Truncated ? ". Note: the folder is very large, only the first " + MaxFiles + " files were checked" : "") + ".");
+            b.AppendLine("Scanned: " + r.When.ToString("yyyy-MM-dd HH:mm"));
             return b.ToString();
         }
 
         public static string LevelText(Level l)
         {
-            return l == Level.Czerwony ? "CZERWONY: wygląda na moduł sprawdzania urządzenia"
-                 : l == Level.Zolty ? "ŻÓŁTY: warto się przyjrzeć" : "ZIELONY: nic podejrzanego";
+            return l == Level.Red ? "RED: looks like a device inspection module"
+                 : l == Level.Yellow ? "YELLOW: worth a look" : "GREEN: nothing suspicious";
         }
     }
 
-    // Wynik ostatniego skanu na dysku, żeby po aktualizacji aplikacji pokazać, co przybyło.
+    // The last scan result on disk, so that after an app update we can show what was added.
     public static class Store
     {
-        public static string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dane");
+        public static string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
 
         private static string PathFor(string key)
         {

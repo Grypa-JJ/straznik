@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Threading;
 
 namespace Straznik
 {
@@ -15,123 +12,27 @@ namespace Straznik
         public Cat Cat;
     }
 
-    // Podgląd na żywo korzysta z ETW, czyli dziennika zdarzeń wbudowanego w Windows. Wymaga administratora.
-    // Widzi: odczyty wybranych wartości rejestru i zapytania WMI, razem z numerem procesu.
-    // Nie widzi: bezpośrednich wywołań funkcji systemowych (np. GetSystemFirmwareTable) ani rozmów z TPM.
+    // The live view uses ETW, the event log built into Windows. Requires administrator rights.
+    // It sees reads of selected registry values and WMI queries, with the process ID.
+    // It does not see direct system calls (such as GetSystemFirmwareTable) or TPM traffic.
     public sealed unsafe class LiveSession : IDisposable
     {
-        private const string SessionName = "StraznikPodglad";
         public static readonly Guid RegistryProvider = new Guid("70eb4f03-c1de-4f73-a051-33d13d5413bd");
         public static readonly Guid WmiProvider = new Guid("1418ef04-b0b4-4623-bf7e-d74ab47bbdaa");
-        private const ulong KeywordQueryValue = 0x400;
+        private readonly EtwSession etw;
 
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-        private delegate void EventCallback(byte* record);
-
-        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
-        private static extern int StartTraceW(out ulong handle, string name, IntPtr props);
-        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
-        private static extern int ControlTraceW(ulong handle, string name, IntPtr props, uint code);
-        [DllImport("advapi32.dll")]
-        private static extern int EnableTraceEx2(ulong handle, ref Guid provider, uint control, byte level, ulong any, ulong all, uint timeout, IntPtr p);
-        [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern ulong OpenTraceW(IntPtr logfile);
-        [DllImport("advapi32.dll")]
-        private static extern int ProcessTrace(ulong[] handles, uint count, IntPtr start, IntPtr end);
-        [DllImport("advapi32.dll")]
-        private static extern int CloseTrace(ulong handle);
-
-        private readonly Action<LiveHit> sink;
-        private EventCallback callback;   // pole, żeby odśmiecanie nie usunęło funkcji używanej przez Windows
-        private ulong session, trace;
-        private IntPtr logfile = IntPtr.Zero, namePtr = IntPtr.Zero;
-        private Thread thread;
-
-        public LiveSession(Action<LiveHit> sink) { this.sink = sink; }
-
-        private static IntPtr NewProps()
+        public LiveSession(Action<LiveHit> sink)
         {
-            int size = 120 + 2 * (SessionName.Length + 1) + 16;    // EVENT_TRACE_PROPERTIES (x64) + nazwa
-            IntPtr p = Marshal.AllocHGlobal(size);
-            for (int i = 0; i < size; i++) Marshal.WriteByte(p, i, 0);
-            Marshal.WriteInt32(p, 0, size);          // Wnode.BufferSize
-            Marshal.WriteInt32(p, 40, 1);            // zegar QPC
-            Marshal.WriteInt32(p, 44, 0x00020000);   // WNODE_FLAG_TRACED_GUID
-            Marshal.WriteInt32(p, 48, 256);          // bufor w KB
-            Marshal.WriteInt32(p, 52, 16);
-            Marshal.WriteInt32(p, 56, 64);
-            Marshal.WriteInt32(p, 64, 0x00000100);   // EVENT_TRACE_REAL_TIME_MODE
-            Marshal.WriteInt32(p, 68, 1);            // opróżnianie co sekundę
-            Marshal.WriteInt32(p, 116, 120);         // LoggerNameOffset
-            return p;
+            etw = new EtwSession("StraznikLive", new EtwProvider[] { new EtwProvider(RegistryProvider, 0x400), new EtwProvider(WmiProvider, ulong.MaxValue) },
+                delegate(Guid g, int id, int version, int pid, byte* data, int len)
+                {
+                    LiveHit h = Parse(g, id, version, pid, data, len);
+                    if (h != null) sink(h);
+                });
         }
 
-        private static void StopByName()
-        {
-            IntPtr p = NewProps();
-            try { ControlTraceW(0, SessionName, p, 1); } finally { Marshal.FreeHGlobal(p); }
-        }
-
-        public void Start()
-        {
-            if (IntPtr.Size != 8) throw new PlatformNotSupportedException("Podgląd działa tylko w 64-bitowym Windows.");
-            StopByName();   // sesja mogła zostać po nagłym zamknięciu programu
-            IntPtr p = NewProps();
-            try
-            {
-                int rc = StartTraceW(out session, SessionName, p);
-                if (rc != 0) throw new Win32Exception(rc);
-            }
-            finally { Marshal.FreeHGlobal(p); }
-            try
-            {
-                Enable(RegistryProvider, KeywordQueryValue);
-                Enable(WmiProvider, ulong.MaxValue);
-                callback = OnEvent;
-                namePtr = Marshal.StringToHGlobalUni(SessionName);
-                logfile = Marshal.AllocHGlobal(448);     // EVENT_TRACE_LOGFILEW (x64)
-                for (int i = 0; i < 448; i++) Marshal.WriteByte(logfile, i, 0);
-                Marshal.WriteIntPtr(logfile, 8, namePtr);
-                Marshal.WriteInt32(logfile, 28, 0x10000100);   // czas rzeczywisty + EVENT_RECORD
-                Marshal.WriteIntPtr(logfile, 424, Marshal.GetFunctionPointerForDelegate(callback));
-                trace = OpenTraceW(logfile);
-                if (trace == ulong.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error());
-                thread = new Thread(delegate() { ProcessTrace(new ulong[] { trace }, 1, IntPtr.Zero, IntPtr.Zero); });
-                thread.IsBackground = true;
-                thread.Start();
-            }
-            catch { Dispose(); throw; }
-        }
-
-        private void Enable(Guid provider, ulong keywords)
-        {
-            int rc = EnableTraceEx2(session, ref provider, 1, 5, keywords, 0, 0, IntPtr.Zero);
-            if (rc != 0) throw new Win32Exception(rc);
-        }
-
-        public void Dispose()
-        {
-            if (session != 0) { StopByName(); session = 0; }
-            if (trace != 0 && trace != ulong.MaxValue) { CloseTrace(trace); trace = 0; }
-            // Pamięć zwalniamy dopiero, gdy wątek na pewno przestał jej używać.
-            if (thread == null || thread.Join(3000))
-            {
-                if (logfile != IntPtr.Zero) { Marshal.FreeHGlobal(logfile); logfile = IntPtr.Zero; }
-                if (namePtr != IntPtr.Zero) { Marshal.FreeHGlobal(namePtr); namePtr = IntPtr.Zero; }
-            }
-            thread = null;
-        }
-
-        private void OnEvent(byte* rec)
-        {
-            // Wyjątek nie może wyjść do kodu Windows, bo zamknąłby program.
-            try
-            {
-                LiveHit h = Parse(*(Guid*)(rec + 24), *(ushort*)(rec + 40), rec[42], *(int*)(rec + 12), *(byte**)(rec + 96), *(ushort*)(rec + 86));
-                if (h != null) sink(h);
-            }
-            catch (Exception) { }
-        }
+        public void Start() { etw.Start(); }
+        public void Dispose() { etw.Dispose(); }
 
         public static LiveHit Parse(Guid provider, int id, int version, int pid, byte* data, int len)
         {
@@ -144,7 +45,7 @@ namespace Straznik
                 string v = ReadString(q, end, 32);
                 Cat c;
                 if (v == null || !Rules.LiveValues.TryGetValue(v, out c)) return null;
-                return Hit(pid, "rejestr: " + v, c);
+                return Hit(pid, "registry: " + v, c);
             }
             if (provider == WmiProvider && id == 11)
             {
@@ -175,7 +76,7 @@ namespace Straznik
             return null;
         }
 
-        // null, gdy napis jest dłuższy niż max (nie ma sensu go kopiować) lub nie ma końca.
+        // null when the string is longer than max (no point in copying it) or has no end.
         private static string ReadString(byte* p, byte* end, int max)
         {
             int n = 0;
@@ -197,8 +98,8 @@ namespace Straznik
         public string AlarmText;
     }
 
-    // Pojedynczy odczyt MachineGuid jest normalny. Alarm jest dopiero wtedy,
-    // gdy jeden program w krótkim czasie zbiera kilka różnych danych o komputerze.
+    // A single MachineGuid read is normal. An alarm is raised only
+    // when one program collects several different facts about the computer in a short time.
     public sealed class LiveTracker
     {
         private static readonly TimeSpan Window = TimeSpan.FromMinutes(2), Quiet = TimeSpan.FromMinutes(10);
@@ -225,7 +126,7 @@ namespace Straznik
         public LiveRow Add(LiveHit h)
         {
             string path = pathOf(h.Pid), via = "";
-            if (path == null) return null;     // proces już się zakończył albo jest chroniony
+            if (path == null) return null;     // the process has already exited or is protected
             if (Tools.Contains(Path.GetFileName(path)))
             {
                 string tool = Path.GetFileName(path);
@@ -239,9 +140,9 @@ namespace Straznik
                     if (!Tools.Contains(Path.GetFileName(pp))) break;
                 }
                 if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) path = pathOf(h.Pid) ?? path;
-                else via = " (przez " + tool + ")";
+                else via = " (via " + tool + ")";
             }
-            else if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) return null;   // sam Windows
+            else if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) return null;   // Windows itself
 
             Seen s;
             if (!apps.TryGetValue(path, out s)) { s = new Seen(); apps[path] = s; }
@@ -258,7 +159,7 @@ namespace Straznik
 
             LiveRow r = new LiveRow();
             r.When = h.When; r.App = Path.GetFileName(path) + via; r.Path = path; r.Signal = h.Signal; r.Cat = h.Cat; r.Alarm = alarm;
-            if (alarm) r.AlarmText = r.App + " zbiera dane o komputerze: " + n + " różnych odczytów w ciągu 2 minut.";
+            if (alarm) r.AlarmText = r.App + " is collecting data about this computer: " + n + " different reads within 2 minutes.";
             return r;
         }
     }

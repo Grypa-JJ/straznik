@@ -4,31 +4,31 @@ using System.Text;
 
 namespace Straznik
 {
-    // Rodzaje danych, po które sięgają moduły "sprawdzające urządzenie".
-    public enum Cat { Komputer, Tpm, Ochrona, Maszyna, Siec, Wejscie, Praca, Modul, Skrypt }
+    // Kinds of data that "device inspection" modules reach for.
+    public enum Cat { Machine, Tpm, Security, Analysis, Network, Input, Managed, KnownModule, AntiFraud }
 
     public sealed class Rule
     {
         public readonly string Text;
         public readonly Cat Cat;
-        // Slaby = występuje w zwykłych programach (np. w każdym Electronie), więc nie liczy się do oceny.
-        public readonly bool Slaby;
-        public Rule(string text, Cat cat, bool slaby) { Text = text; Cat = cat; Slaby = slaby; }
+        // Weak = also found in ordinary programs (every Electron app, for example), so it does not affect the rating.
+        public readonly bool Weak;
+        public Rule(string text, Cat cat, bool weak) { Text = text; Cat = cat; Weak = weak; }
     }
 
     public static class Rules
     {
         public static readonly Rule[] Strings = new Rule[]
         {
-            new Rule("MachineGuid", Cat.Komputer, false),
-            new Rule("DigitalProductId", Cat.Komputer, false),
-            new Rule("HwProfileGuid", Cat.Komputer, false),
-            new Rule("Win32_ComputerSystemProduct", Cat.Komputer, false),
-            new Rule("Win32_BaseBoard", Cat.Komputer, false),
-            new Rule("Win32_BIOS", Cat.Komputer, false),
-            new Rule("Win32_PhysicalMedia", Cat.Komputer, false),
-            new Rule("Win32_DiskDrive", Cat.Komputer, false),
-            new Rule("GetSystemFirmwareTable", Cat.Komputer, true),
+            new Rule("MachineGuid", Cat.Machine, false),
+            new Rule("DigitalProductId", Cat.Machine, false),
+            new Rule("HwProfileGuid", Cat.Machine, false),
+            new Rule("Win32_ComputerSystemProduct", Cat.Machine, false),
+            new Rule("Win32_BaseBoard", Cat.Machine, false),
+            new Rule("Win32_BIOS", Cat.Machine, false),
+            new Rule("Win32_PhysicalMedia", Cat.Machine, false),
+            new Rule("Win32_DiskDrive", Cat.Machine, false),
+            new Rule("GetSystemFirmwareTable", Cat.Machine, true),
 
             new Rule("Tbsi_Context_Create", Cat.Tpm, false),
             new Rule("Tbsip_Submit_Command", Cat.Tpm, false),
@@ -37,100 +37,100 @@ namespace Straznik
             new Rule("Win32_Tpm", Cat.Tpm, false),
             new Rule("Microsoft Platform Crypto Provider", Cat.Tpm, true),
 
-            new Rule("SecurityCenter2", Cat.Ochrona, false),
-            new Rule("AntiVirusProduct", Cat.Ochrona, false),
-            new Rule("MSFT_MpComputerStatus", Cat.Ochrona, false),
-            new Rule("Win32_EncryptableVolume", Cat.Ochrona, false),
-            new Rule("UEFISecureBootEnabled", Cat.Ochrona, false),
+            new Rule("SecurityCenter2", Cat.Security, false),
+            new Rule("AntiVirusProduct", Cat.Security, false),
+            new Rule("MSFT_MpComputerStatus", Cat.Security, false),
+            new Rule("Win32_EncryptableVolume", Cat.Security, false),
+            new Rule("UEFISecureBootEnabled", Cat.Security, false),
 
-            new Rule("SbieDll.dll", Cat.Maszyna, false),
-            new Rule("frida-agent", Cat.Maszyna, false),
-            new Rule("frida-server", Cat.Maszyna, false),
-            new Rule("frida-gadget", Cat.Maszyna, false),
-            new Rule("VBoxGuest", Cat.Maszyna, false),
-            new Rule("VBoxService", Cat.Maszyna, false),
-            new Rule("vmtoolsd", Cat.Maszyna, false),
-            new Rule("qemu-ga", Cat.Maszyna, false),
-            new Rule("x64dbg", Cat.Maszyna, false),
+            new Rule("SbieDll.dll", Cat.Analysis, false),
+            new Rule("frida-agent", Cat.Analysis, false),
+            new Rule("frida-server", Cat.Analysis, false),
+            new Rule("frida-gadget", Cat.Analysis, false),
+            new Rule("VBoxGuest", Cat.Analysis, false),
+            new Rule("VBoxService", Cat.Analysis, false),
+            new Rule("vmtoolsd", Cat.Analysis, false),
+            new Rule("qemu-ga", Cat.Analysis, false),
+            new Rule("x64dbg", Cat.Analysis, false),
 
-            new Rule("GetExtendedTcpTable", Cat.Siec, false),
-            new Rule("GetAdaptersAddresses", Cat.Siec, true),
+            new Rule("GetExtendedTcpTable", Cat.Network, false),
+            new Rule("GetAdaptersAddresses", Cat.Network, true),
 
-            new Rule("GetAsyncKeyState", Cat.Wejscie, true),
-            new Rule("RegisterRawInputDevices", Cat.Wejscie, true),
-            new Rule("SetWindowsHookEx", Cat.Wejscie, true),
-            new Rule("GetLastInputInfo", Cat.Wejscie, true),
+            new Rule("GetAsyncKeyState", Cat.Input, true),
+            new Rule("RegisterRawInputDevices", Cat.Input, true),
+            new Rule("SetWindowsHookEx", Cat.Input, true),
+            new Rule("GetLastInputInfo", Cat.Input, true),
 
-            new Rule("NetGetAadJoinInformation", Cat.Praca, false),
-            new Rule("IsDeviceRegisteredWithManagement", Cat.Praca, false),
+            new Rule("NetGetAadJoinInformation", Cat.Managed, false),
+            new Rule("IsDeviceRegisteredWithManagement", Cat.Managed, false),
 
-            new Rule("umber-finch", Cat.Modul, false),
-            new Rule("umber_finch", Cat.Modul, false),
-            new Rule("umberFinch", Cat.Modul, false),
-            new Rule("device_check_token", Cat.Modul, false),
+            new Rule("umber-finch", Cat.KnownModule, false),
+            new Rule("umber_finch", Cat.KnownModule, false),
+            new Rule("umberFinch", Cat.KnownModule, false),
+            new Rule("device_check_token", Cat.KnownModule, false),
 
-            // Usługi antyfraudowe, które rozpoznają urządzenie po cechach przeglądarki.
-            new Rule("siftBeaconKey", Cat.Skrypt, false),
-            new Rule("hexagon-analytics.com", Cat.Skrypt, false),
-            new Rule("cdn.sift.com", Cat.Skrypt, false),
-            new Rule("fpnpmcdn.net", Cat.Skrypt, false),
-            new Rule("online-metrix.net", Cat.Skrypt, false),
-            new Rule("captcha-delivery.com", Cat.Skrypt, false),
-            new Rule("px-cloud.net", Cat.Skrypt, false),
+            // Anti-fraud services that recognise a device by its browser traits.
+            new Rule("siftBeaconKey", Cat.AntiFraud, false),
+            new Rule("hexagon-analytics.com", Cat.AntiFraud, false),
+            new Rule("cdn.sift.com", Cat.AntiFraud, false),
+            new Rule("fpnpmcdn.net", Cat.AntiFraud, false),
+            new Rule("online-metrix.net", Cat.AntiFraud, false),
+            new Rule("captcha-delivery.com", Cat.AntiFraud, false),
+            new Rule("px-cloud.net", Cat.AntiFraud, false),
         };
 
-        // Wartości rejestru, których odczyt widać w podglądzie na żywo.
+        // Registry values whose reads show up in the live view.
         public static readonly Dictionary<string, Cat> LiveValues = new Dictionary<string, Cat>(StringComparer.OrdinalIgnoreCase)
         {
-            { "MachineGuid", Cat.Komputer },
-            { "DigitalProductId", Cat.Komputer },
-            { "DigitalProductId4", Cat.Komputer },
-            { "HwProfileGuid", Cat.Komputer },
-            { "ComputerHardwareId", Cat.Komputer },
-            { "BaseBoardProduct", Cat.Komputer },
-            { "BaseBoardManufacturer", Cat.Komputer },
-            { "SystemProductName", Cat.Komputer },
-            { "SystemManufacturer", Cat.Komputer },
-            { "SystemBiosVersion", Cat.Komputer },
-            { "BIOSVersion", Cat.Komputer },
-            { "UEFISecureBootEnabled", Cat.Ochrona },
+            { "MachineGuid", Cat.Machine },
+            { "DigitalProductId", Cat.Machine },
+            { "DigitalProductId4", Cat.Machine },
+            { "HwProfileGuid", Cat.Machine },
+            { "ComputerHardwareId", Cat.Machine },
+            { "BaseBoardProduct", Cat.Machine },
+            { "BaseBoardManufacturer", Cat.Machine },
+            { "SystemProductName", Cat.Machine },
+            { "SystemManufacturer", Cat.Machine },
+            { "SystemBiosVersion", Cat.Machine },
+            { "BIOSVersion", Cat.Machine },
+            { "UEFISecureBootEnabled", Cat.Security },
         };
 
-        // Klasy WMI, o które pytają moduły sprawdzające urządzenie.
+        // WMI classes that device inspection modules ask about.
         public static readonly KeyValuePair<string, Cat>[] LiveWmi = new KeyValuePair<string, Cat>[]
         {
-            new KeyValuePair<string, Cat>("Win32_ComputerSystemProduct", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_BaseBoard", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_BIOS", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_PhysicalMedia", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_DiskDrive", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_Processor", Cat.Komputer),
-            new KeyValuePair<string, Cat>("Win32_VideoController", Cat.Komputer),
+            new KeyValuePair<string, Cat>("Win32_ComputerSystemProduct", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_BaseBoard", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_BIOS", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_PhysicalMedia", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_DiskDrive", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_Processor", Cat.Machine),
+            new KeyValuePair<string, Cat>("Win32_VideoController", Cat.Machine),
             new KeyValuePair<string, Cat>("Win32_Tpm", Cat.Tpm),
-            new KeyValuePair<string, Cat>("AntiVirusProduct", Cat.Ochrona),
-            new KeyValuePair<string, Cat>("MSFT_MpComputerStatus", Cat.Ochrona),
-            new KeyValuePair<string, Cat>("Win32_EncryptableVolume", Cat.Ochrona),
-            new KeyValuePair<string, Cat>("Win32_NetworkAdapterConfiguration", Cat.Siec),
+            new KeyValuePair<string, Cat>("AntiVirusProduct", Cat.Security),
+            new KeyValuePair<string, Cat>("MSFT_MpComputerStatus", Cat.Security),
+            new KeyValuePair<string, Cat>("Win32_EncryptableVolume", Cat.Security),
+            new KeyValuePair<string, Cat>("Win32_NetworkAdapterConfiguration", Cat.Network),
         };
 
-        public static string Nazwa(Cat c)
+        public static string Describe(Cat c)
         {
             switch (c)
             {
-                case Cat.Komputer: return "identyfikatory komputera i sprzętu";
-                case Cat.Tpm: return "klucze układu TPM";
-                case Cat.Ochrona: return "stan antywirusa i szyfrowania";
-                case Cat.Maszyna: return "wykrywanie maszyn wirtualnych i narzędzi analizy";
-                case Cat.Siec: return "lista połączeń i portów";
-                case Cat.Wejscie: return "aktywność klawiatury i myszy";
-                case Cat.Skrypt: return "usługa antyfraudowa rozpoznająca przeglądarkę";
-                case Cat.Praca: return "czy komputer należy do firmy lub szkoły";
-                default: return "znany moduł sprawdzania urządzenia";
+                case Cat.Machine: return "machine and hardware identifiers";
+                case Cat.Tpm: return "TPM chip keys";
+                case Cat.Security: return "antivirus and encryption status";
+                case Cat.Analysis: return "detection of virtual machines and analysis tools";
+                case Cat.Network: return "list of connections and ports";
+                case Cat.Input: return "keyboard and mouse activity";
+                case Cat.AntiFraud: return "anti-fraud service that recognises the browser";
+                case Cat.Managed: return "whether the computer belongs to a company or school";
+                default: return "known device inspection module";
             }
         }
     }
 
-    // Szuka wielu napisów naraz (Aho-Corasick), bez rozróżniania wielkości liter, w ASCII i UTF-16.
+    // Searches for many strings at once (Aho-Corasick), case-insensitive, in ASCII and UTF-16.
     public sealed class Matcher
     {
         private readonly int[] next;
@@ -200,7 +200,7 @@ namespace Straznik
             o[s].Add(id);
         }
 
-        // Zwraca stan, z którym należy podać następny kawałek pliku.
+        // Returns the state to pass in with the next chunk of the file.
         public int Feed(int state, byte[] buf, int count, bool[] hits)
         {
             int[] nx = next; byte[] low = Low; int[][] ou = outs;
