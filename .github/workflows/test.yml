@@ -1,0 +1,21 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: powershell
+        run: ./build.ps1
+      - name: Self-test
+        shell: powershell
+        run: |
+          $p = Start-Process .\Straznik.exe -ArgumentList '--selftest','--out','testy.txt' -Wait -PassThru
+          Get-Content testy.txt -Encoding UTF8
+          exit $p.ExitCode
