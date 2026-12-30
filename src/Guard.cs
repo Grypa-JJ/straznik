@@ -12,7 +12,8 @@ using System.Threading;
 
 namespace Straznik
 {
-    public enum Kind { Browser, Wallet, Messenger, Keys, Document }
+    // Decoy: a bait file nobody needs. Remote: a real browser started under remote control.
+    public enum Kind { Browser, Wallet, Messenger, Keys, Document, Decoy, Remote }
     public enum Risk { None, Warning, Block }
 
     public sealed class Sensitive
@@ -33,12 +34,15 @@ namespace Straznik
         private static readonly HashSet<string> DocExt = new HashSet<string>(StringComparer.Ordinal)
             { ".doc", ".docx", ".odt", ".rtf", ".pdf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".txt", ".jpg", ".jpeg", ".png", ".heic" };
 
+        public static readonly string[] DecoyNames = { "!accounts-and-passwords.txt", "zz-wallet-recovery-phrase.txt" };
+
         public static Sensitive Classify(string path)
         {
             string p = path.ToLowerInvariant();
             int cut = p.LastIndexOf('\\');
             string name = cut >= 0 ? p.Substring(cut + 1) : p;
 
+            if (DecoyNames.Contains(name)) return new Sensitive(Kind.Decoy, "decoy");
             if (BrowserDirs.Any(d => p.Contains(d)))
             {
                 if (name.StartsWith("login data", StringComparison.Ordinal)) return new Sensitive(Kind.Browser, "passwords saved in the browser", Browsers);
@@ -134,7 +138,7 @@ namespace Straznik
             return r;
         }
 
-        private static void Add(List<string> r, string what, int n) { if (n > 0) r.Add(what + ": " + n); }
+        private static void Add(List<string> r, string what, int n) { if (n > 0) r.Add(L.T(what) + ": " + n); }
 
         public static bool IsPesel(string s)
         {
@@ -168,7 +172,7 @@ namespace Straznik
     public sealed class ProgramFacts
     {
         public string Path, File, Signature;
-        public bool Signed, SafePlace, RiskyPlace, Script, Windows;
+        public bool Signed, SafePlace, RiskyPlace, Script, Tool, Windows, Microsoft;
     }
 
     public sealed class Reason
@@ -189,290 +193,10 @@ namespace Straznik
         public List<string> Files = new List<string>(), Samples = new List<string>(), Addresses = new List<string>();
         public HashSet<Kind> Kinds = new HashSet<Kind>();
         public long Sent;
+        public int Broken;                                        // documents turned into unreadable data
+        public List<string> Changed = new List<string>();
         public List<string> Actions = new List<string>();
         public string ReportPath;
         public bool Frozen;
-    }
-
-    // Rates how a program behaves: which sensitive files it reads and how much it sends afterwards.
-    // Knows nothing about Windows or ETW, so all of it can be covered by tests.
-    public sealed class GuardEngine
-    {
-        public const int WarnAt = 50, BlockAt = 80, MassFiles = 40;
-        private static readonly TimeSpan MassWindow = TimeSpan.FromSeconds(60), CaseLife = TimeSpan.FromMinutes(10), WarnQuiet = TimeSpan.FromMinutes(30);
-
-        private sealed class Case
-        {
-            public ProgramFacts P;
-            public DateTime Last, LastEval;
-            public Dictionary<Kind, string> Secrets = new Dictionary<Kind, string>();
-            public List<string> SecretFiles = new List<string>();
-            public Dictionary<string, DateTime> Docs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-            public long DocBytes, Sent;
-            public bool Mass, Dirty;
-            public HashSet<string> Ips = new HashSet<string>(), Sampled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            public Dictionary<string, List<string>> Found = new Dictionary<string, List<string>>();
-            public Risk Told = Risk.None;
-        }
-
-        private readonly Dictionary<int, Case> cases = new Dictionary<int, Case>();
-        private readonly Dictionary<string, DateTime> warned = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-        private readonly Func<int, ProgramFacts> facts;
-        private readonly Func<ProgramFacts, bool> trusted;
-        private readonly Func<string, long> sizeOf;
-        private readonly Func<string, List<string>> sample;
-        private readonly Action<Incident> report;
-
-        public GuardEngine(Func<int, ProgramFacts> facts, Func<ProgramFacts, bool> trusted, Func<string, long> sizeOf, Func<string, List<string>> sample, Action<Incident> report)
-        {
-            this.facts = facts; this.trusted = trusted; this.sizeOf = sizeOf; this.sample = sample; this.report = report;
-        }
-
-        public void Read(int pid, string path, Sensitive s, DateTime now)
-        {
-            ProgramFacts p = facts(pid);
-            if (p == null || (p.Windows && !p.Script)) return;
-            // The name "chrome.exe" is not enough: the program must be signed or live where only an administrator can write.
-            if (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) && (p.Signed || p.SafePlace)) return;
-            if (s.Kind == Kind.Document && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
-            if (trusted(p)) return;
-
-            Case c;
-            if (!cases.TryGetValue(pid, out c) || !c.P.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase)) { c = new Case(); c.P = p; cases[pid] = c; }
-            c.Last = now;
-            if (s.Kind == Kind.Document)
-            {
-                if (!c.Docs.ContainsKey(path)) c.DocBytes += Math.Max(0, sizeOf(path));
-                c.Docs[path] = now;
-                if (!c.Mass && c.Docs.Count >= MassFiles && c.Docs.Values.Count(t => now - t <= MassWindow) >= MassFiles) { c.Mass = true; Evaluate(pid, c, now); }
-                else c.Dirty = true;
-            }
-            else
-            {
-                bool fresh = !c.Secrets.ContainsKey(s.Kind);
-                if (fresh) c.Secrets[s.Kind] = s.Label;
-                if (!c.SecretFiles.Contains(path) && c.SecretFiles.Count < 200) c.SecretFiles.Add(path);
-                if (fresh) Evaluate(pid, c, now);      // right away, before the program manages to send anything
-            }
-        }
-
-        // Only data sent AFTER a sensitive file was read counts.
-        public void Send(int pid, int bytes, string ip, DateTime now)
-        {
-            Case c;
-            if (!cases.TryGetValue(pid, out c)) return;
-            c.Sent += bytes; c.Last = now; c.Dirty = true;
-            if (c.Ips.Count < 30) c.Ips.Add(ip);
-            if ((now - c.LastEval).TotalMilliseconds >= 100) Evaluate(pid, c, now);
-        }
-
-        public void Tick(DateTime now)
-        {
-            foreach (KeyValuePair<int, Case> kv in cases.ToArray())
-            {
-                if (now - kv.Value.Last > CaseLife) cases.Remove(kv.Key);
-                else if (kv.Value.Dirty) Evaluate(kv.Key, kv.Value, now);
-            }
-        }
-
-        public void Forget(int pid) { cases.Remove(pid); }
-
-        private void Evaluate(int pid, Case c, DateTime now)
-        {
-            c.LastEval = now; c.Dirty = false;
-            List<Reason> r = new List<Reason>();
-            bool sending = c.Sent >= 1024;
-
-            bool first = true;
-            foreach (KeyValuePair<Kind, string> k in c.Secrets.OrderByDescending(x => Weight(x.Key)))
-            {
-                r.Add(new Reason("Reads data that belongs to other programs: " + k.Value + ". This program should not need it.", first ? Weight(k.Key) : 20));
-                first = false;
-            }
-            if (c.Secrets.Count > 0 && sending)
-                r.Add(new Reason("After reading it, sent " + Size(c.Sent) + " over the network.", 20));
-
-            if (c.Docs.Count > 0)
-            {
-                if (c.Mass) r.Add(new Reason("Read at least " + MassFiles + " of your documents or photos within a minute.", 30));
-                if (sending && c.Secrets.Count == 0 && c.Sent >= Math.Min(5L * 1024 * 1024, c.DocBytes / 2))
-                    r.Add(new Reason("After reading documents (" + Size(c.DocBytes) + ") sent " + Size(c.Sent) + ", enough to contain them.", 25));
-                if (sending && (c.Mass || !c.P.Signed || c.P.RiskyPlace))
-                    foreach (string d in c.Docs.Keys.ToArray())
-                    {
-                        if (c.Sampled.Count >= 20) break;
-                        if (!c.Sampled.Add(d)) continue;
-                        List<string> f = sample(d);
-                        if (f.Count > 0) c.Found[d] = f;
-                    }
-                if (c.Found.Count > 0) r.Add(new Reason("A sample of the files it read contains sensitive data (" + string.Join(", ", c.Found.Values.SelectMany(x => x).Select(x => x.Split(':')[0]).Distinct().ToArray()) + ").", 30));
-            }
-            if (r.Count == 0) return;
-
-            if (!c.P.Signed) r.Add(new Reason("The program has no valid digital signature, so its author is unknown.", 20));
-            else if (c.P.Script) r.Add(new Reason("It is a script interpreter, so its signature says nothing about the script it is running.", 20));
-            else r.Add(new Reason("The program is digitally signed (" + c.P.Signature + ").", -10));
-            if (c.P.RiskyPlace) r.Add(new Reason("Runs from a temporary folder or from Downloads, like typical malware.", 15));
-
-            int score = r.Sum(x => x.Points);
-            Risk risk = score >= BlockAt ? Risk.Block : score >= WarnAt ? Risk.Warning : Risk.None;
-            // Documents alone are not enough to freeze a signed program: uploading them is often its job.
-            if (risk == Risk.Block && c.Secrets.Count == 0 && c.P.Signed && !c.P.RiskyPlace) risk = Risk.Warning;
-            if (risk <= c.Told) return;
-            c.Told = risk;
-            DateTime w;
-            if (risk == Risk.Warning)
-            {
-                if (warned.TryGetValue(c.P.Path, out w) && now - w < WarnQuiet) return;
-                warned[c.P.Path] = now;
-            }
-
-            Incident i = new Incident();
-            i.When = now; i.Pid = pid; i.Program = c.P; i.Risk = risk; i.Score = score; i.Reasons = r; i.Sent = c.Sent;
-            i.Files.AddRange(c.SecretFiles); i.Files.AddRange(c.Docs.Keys.Take(100));
-            foreach (KeyValuePair<string, List<string>> f in c.Found) i.Samples.Add(f.Key + ": " + string.Join(", ", f.Value.ToArray()));
-            i.Addresses.AddRange(c.Ips);
-            foreach (Kind k in c.Secrets.Keys) i.Kinds.Add(k);
-            if (c.Docs.Count > 0 && (c.Mass || c.Found.Count > 0)) i.Kinds.Add(Kind.Document);
-            report(i);
-        }
-
-        private static int Weight(Kind k)
-        {
-            return k == Kind.Browser || k == Kind.Wallet ? 60 : k == Kind.Messenger ? 50 : 45;
-        }
-
-        public static string Size(long b)
-        {
-            return b >= 1048576 ? (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB" : b >= 1024 ? b / 1024 + " KB" : b + " B";
-        }
-    }
-
-    // Connects Windows events to the rating engine.
-    public sealed unsafe class GuardSession : IDisposable
-    {
-        public static readonly Guid FileProvider = new Guid("edd08927-9cc4-4e65-b970-c2560fb5c289");
-        public static readonly Guid NetProvider = new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
-
-        private struct Item { public int Pid, Bytes; public string Path, Ip; public Sensitive S; }
-
-        private sealed class Open { public string Path; public Sensitive S; public HashSet<int> Told = new HashSet<int>(); }
-
-        private readonly EtwSession etw;
-        private readonly BlockingCollection<Item> queue = new BlockingCollection<Item>(200000);
-        private readonly Dictionary<long, Open> open = new Dictionary<long, Open>();
-        private readonly int self = System.Diagnostics.Process.GetCurrentProcess().Id;
-        private readonly GuardEngine engine;
-        private Thread worker;
-        public long Events, Dropped;
-
-        public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
-        {
-            engine = new GuardEngine(Facts.Of, trusted, delegate(string p) { try { return new FileInfo(DosPath(p)).Length; } catch (Exception) { return 0; } },
-                delegate(string p) { return Sampler.CheckFile(DosPath(p)); }, report);
-            etw = new EtwSession(name, new EtwProvider[] { new EtwProvider(FileProvider, 0x180), new EtwProvider(NetProvider, 0x30) }, OnEvent);
-        }
-
-        public void Start()
-        {
-            worker = new Thread(Work); worker.IsBackground = true; worker.Priority = ThreadPriority.AboveNormal;
-            worker.Start();
-            try { etw.Start(); } catch { queue.CompleteAdding(); throw; }
-        }
-
-        public void Dispose()
-        {
-            etw.Dispose();
-            if (!queue.IsAddingCompleted) queue.CompleteAdding();
-            if (worker != null) worker.Join(2000);
-        }
-
-        private void Work()
-        {
-            DateTime tick = DateTime.Now;
-            while (!queue.IsCompleted)
-            {
-                Item i;
-                bool got = queue.TryTake(out i, 200);
-                DateTime now = DateTime.Now;
-                try
-                {
-                    if (got) { if (i.Path != null) engine.Read(i.Pid, i.Path, i.S, now); else engine.Send(i.Pid, i.Bytes, i.Ip, now); }
-                    if ((now - tick).TotalMilliseconds >= 200) { tick = now; engine.Tick(now); }
-                }
-                catch (Exception) { }    // one odd file must not turn protection off
-            }
-        }
-
-        private void OnEvent(Guid provider, int id, int version, int pid, byte* d, int len)
-        {
-            Events++;
-            Item it = new Item();
-            if (provider == FileProvider)
-            {
-                long obj; string path;
-                if (id == 12)
-                {
-                    if (!ParseCreate(version, d, len, out obj, out path)) return;
-                    Sensitive s = FileRules.Classify(path);
-                    if (s == null) open.Remove(obj);
-                    else { Open o = new Open(); o.Path = path; o.S = s; open[obj] = o; if (open.Count > 100000) open.Clear(); }
-                    return;
-                }
-                if (id != 15 || pid == self || pid <= 4 || !ParseRead(version, d, len, out obj)) return;
-                Open f;
-                if (!open.TryGetValue(obj, out f) || !f.Told.Add(pid)) return;
-                it.Pid = pid; it.Path = f.Path; it.S = f.S;
-            }
-            else
-            {
-                if (!ParseSend(id, d, len, out it.Pid, out it.Bytes, out it.Ip) || it.Pid == self) return;
-            }
-            if (!queue.IsAddingCompleted && !queue.TryAdd(it)) Dropped++;
-        }
-
-        public static bool ParseCreate(int version, byte* d, int len, out long obj, out string path)
-        {
-            obj = 0; path = null;
-            int name = version == 0 ? 36 : 32;
-            if (d == null || version > 1 || len < name + 2) return false;
-            obj = *(long*)(d + (version == 0 ? 16 : 8));
-            int n = 0, max = (len - name) / 2;
-            char* c = (char*)(d + name);
-            while (n < max && c[n] != '\0') n++;
-            path = new string(c, 0, n);
-            return n > 0;
-        }
-
-        public static bool ParseRead(int version, byte* d, int len, out long obj)
-        {
-            obj = 0;
-            if (d == null || version > 1 || len < 40) return false;
-            obj = *(long*)(d + (version == 0 ? 24 : 16));
-            return true;
-        }
-
-        public static bool ParseSend(int id, byte* d, int len, out int pid, out int bytes, out string ip)
-        {
-            pid = 0; bytes = 0; ip = null;
-            bool v4 = id == 10 || id == 42, v6 = id == 26 || id == 58;
-            if (d == null || !(v4 || v6) || len < (v4 ? 20 : 44)) return false;
-            pid = *(int*)d; bytes = *(int*)(d + 4);
-            byte[] a = new byte[v4 ? 4 : 16];
-            for (int i = 0; i < a.Length; i++) a[i] = d[8 + i];
-            IPAddress x = new IPAddress(a);
-            if (x.IsIPv4MappedToIPv6) { x = x.MapToIPv4(); a = x.GetAddressBytes(); }
-            if (IPAddress.IsLoopback(x) || (a.Length == 4 ? a[0] >= 224 : a[0] == 0xFF)) return false;   // local and broadcast traffic
-            ip = x.ToString();
-            return bytes > 0;
-        }
-
-        // \Device\HarddiskVolume3\... -> C:\...
-        public static string DosPath(string nt)
-        {
-            foreach (KeyValuePair<string, string> kv in Sys.Drives())
-                if (nt.StartsWith(kv.Key + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Value + nt.Substring(kv.Key.Length);
-            return nt;
-        }
     }
 }

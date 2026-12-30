@@ -1,0 +1,385 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace Straznik
+{
+    public enum AskState { Asking, Allowed, Denied, Ended }
+
+    public sealed class SensorUse
+    {
+        public bool Camera; public string App; public long Start;
+        public string Key { get { return (Camera ? "c|" : "m|") + App; } }
+    }
+
+    // One use of the camera or the microphone, from the question to the end.
+    public sealed class SensorAsk
+    {
+        public SensorUse Use; public AskState State; public bool Frozen, Stuck, Quiet, NotFreezable;
+        public DateTime Asked, Decided, Stopped; public List<int> Pids; public int ReactionMs;
+        public string Name { get { return Use.App.IndexOf('\\') >= 0 ? Path.GetFileName(Use.App) : Use.App.Split('_')[0]; } }
+    }
+
+    // What the gate can do to the system. The tests use a fake one.
+    public interface ISensorHands
+    {
+        List<SensorUse> Active();
+        List<int> Pids(string app);
+        bool Freeze(int pid);
+        void Resume(int pid);
+        void CoverMicrophone(bool on);
+        bool CutCamera();                 // disconnects the camera from every program
+        void ReleaseCamera();
+    }
+
+    // Keeps a hand over the camera and the microphone: every use has to be allowed, every time.
+    // Windows records the moment a program starts using a device. The program is frozen at that moment, before the camera
+    // has warmed up, and the microphone is muted until you agree.
+    public sealed class SensorGate
+    {
+        public const int AskSeconds = 60, GraceSeconds = 10, QuietSeconds = 60;
+        private readonly ISensorHands hands;
+        private readonly Action<SensorAsk> changed;
+        private readonly List<SensorAsk> live = new List<SensorAsk>();
+        private readonly Dictionary<string, long> stale = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> refused = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentQueue<KeyValuePair<SensorAsk, bool>> answers = new ConcurrentQueue<KeyValuePair<SensorAsk, bool>>();
+        private DateTime cutAt = DateTime.MinValue;
+
+        public SensorGate(ISensorHands hands, Action<SensorAsk> changed) { this.hands = hands; this.changed = changed; }
+
+        public void Answer(SensorAsk a, bool allow) { answers.Enqueue(new KeyValuePair<SensorAsk, bool>(a, allow)); }
+
+        public void Poll(DateTime now)
+        {
+            List<SensorUse> act = hands.Active();
+            KeyValuePair<SensorAsk, bool> ans;
+            while (answers.TryDequeue(out ans)) if (live.Contains(ans.Key)) Decide(ans.Key, ans.Value, now);
+
+            foreach (SensorAsk a in live.ToArray())
+            {
+                SensorUse u = act.FirstOrDefault(x => x.Key.Equals(a.Use.Key, StringComparison.OrdinalIgnoreCase));
+                if (u != null && (u.Start == a.Use.Start || a.State == AskState.Allowed)) { a.Use = u; a.Stopped = DateTime.MinValue; }   // apps restart the stream while setting up a call
+                else if (u == null && a.State == AskState.Asking && hands.Pids(a.Use.App).Count > 0) { }                                    // frozen, so it cannot report anything
+                else if (a.State == AskState.Allowed && a.Stopped == DateTime.MinValue) a.Stopped = now;
+                else if (a.State != AskState.Allowed || (now - a.Stopped).TotalSeconds >= GraceSeconds) End(a);
+                if (a.State == AskState.Asking && (now - a.Asked).TotalSeconds >= AskSeconds) Decide(a, false, now);
+            }
+
+            foreach (SensorUse u in act)
+            {
+                long old;
+                if (live.Any(a => a.Use.Key.Equals(u.Key, StringComparison.OrdinalIgnoreCase)) || (stale.TryGetValue(u.Key, out old) && old == u.Start)) continue;
+                SensorAsk a2 = new SensorAsk(); a2.Use = u; a2.Asked = now; a2.Pids = hands.Pids(u.App);
+                if (a2.Pids.Count == 0) { stale[u.Key] = u.Start; continue; }          // left over from a crash: the program is not running
+                Freeze(a2);
+                a2.ReactionMs = (int)Math.Max(0, Math.Min(int.MaxValue, (now.ToFileTimeUtc() - u.Start) / 10000));
+                live.Add(a2);
+                DateTime no;
+                if (refused.TryGetValue(u.Key, out no) && (now - no).TotalSeconds < QuietSeconds) { a2.Quiet = true; Decide(a2, false, now); }
+                else changed(a2);
+            }
+
+            bool micOpen = live.Any(a => !a.Use.Camera && a.State == AskState.Allowed);
+            // A refused program hears silence. It may not listen in while the microphone is open for another one.
+            foreach (SensorAsk a in live) if (!a.Use.Camera && a.State == AskState.Denied) { if (micOpen && !a.Frozen) Freeze(a); else if (!micOpen && a.Frozen) Thaw(a); }
+            hands.CoverMicrophone(!micOpen);
+            if (cutAt != DateTime.MinValue && (now - cutAt).TotalMilliseconds >= 1500) { cutAt = DateTime.MinValue; hands.ReleaseCamera(); }
+        }
+
+        private void Decide(SensorAsk a, bool allow, DateTime now)
+        {
+            a.Decided = now; a.Stuck = false;
+            a.State = allow ? AskState.Allowed : AskState.Denied;
+            if (allow)
+            {
+                refused.Remove(a.Use.Key);
+                if (!a.Use.Camera) hands.CoverMicrophone(false);
+                Thaw(a);
+            }
+            else
+            {
+                refused[a.Use.Key] = now;
+                if (a.Use.Camera)
+                {
+                    // Pull the camera away while the program is frozen, then let the program continue without it.
+                    bool shared = live.Any(x => x != a && x.Use.Camera && x.State == AskState.Allowed);
+                    if (!shared && hands.CutCamera()) { cutAt = now; Thaw(a); } else a.Stuck = true;
+                }
+                else if (!live.Any(x => x != a && !x.Use.Camera && x.State == AskState.Allowed)) Thaw(a);
+            }
+            changed(a);
+        }
+
+        private void Freeze(SensorAsk a)
+        {
+            int n = 0; foreach (int p in a.Pids) if (hands.Freeze(p)) n++;
+            a.Frozen = n > 0; a.NotFreezable = n == 0;
+        }
+
+        private void Thaw(SensorAsk a) { if (a.Frozen) foreach (int p in a.Pids) hands.Resume(p); a.Frozen = false; }
+
+        private void End(SensorAsk a) { Thaw(a); live.Remove(a); a.State = AskState.Ended; changed(a); }
+
+        // Turning the gate off must leave nothing frozen, muted or disconnected.
+        public void Stop()
+        {
+            foreach (SensorAsk a in live.ToArray()) End(a);
+            hands.CoverMicrophone(false);
+            hands.ReleaseCamera();
+        }
+    }
+
+    // Windows keeps a record of every use of the camera and the microphone (Settings > Privacy shows it as "last used").
+    public static class Consent
+    {
+        public const string Store = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
+
+        public static List<RegistryKey> Hives()
+        {
+            List<RegistryKey> l = new List<RegistryKey>(); l.Add(Registry.LocalMachine);
+            foreach (string sid in Registry.Users.GetSubKeyNames())
+                if (!sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase) && sid != ".DEFAULT")
+                    try { RegistryKey k = Registry.Users.OpenSubKey(sid); if (k != null) l.Add(k); } catch (System.Security.SecurityException) { }
+            return l;
+        }
+
+        public static List<SensorUse> Active(IEnumerable<RegistryKey> hives, string store)
+        {
+            List<SensorUse> r = new List<SensorUse>();
+            foreach (RegistryKey hive in hives)
+                foreach (string sensor in new string[] { "webcam", "microphone" })
+                    using (RegistryKey k = hive.OpenSubKey(store + "\\" + sensor))
+                    {
+                        if (k == null) continue;
+                        foreach (string n in k.GetSubKeyNames())
+                            if (n != "NonPackaged") Add(r, k, n, n, sensor);
+                        using (RegistryKey np = k.OpenSubKey("NonPackaged"))
+                            if (np != null) foreach (string n in np.GetSubKeyNames()) Add(r, np, n, n.Replace('#', '\\'), sensor);
+                    }
+            return r;
+        }
+
+        private static void Add(List<SensorUse> r, RegistryKey parent, string name, string app, string sensor)
+        {
+            using (RegistryKey k = parent.OpenSubKey(name))
+            {
+                if (k == null) return;
+                object s = k.GetValue("LastUsedTimeStart"), e = k.GetValue("LastUsedTimeStop");
+                if (!(s is long) || (long)s <= 0 || (e is long && (long)e >= (long)s)) return;
+                SensorUse u = new SensorUse(); u.Camera = sensor == "webcam"; u.App = app; u.Start = (long)s;
+                r.Add(u);
+            }
+        }
+
+        // Processes of an app given by path or by package family name (Name_publisherid).
+        public static List<int> Pids(string app)
+        {
+            string a = null, b = null;
+            if (app.IndexOf('\\') < 0) { int u = app.LastIndexOf('_'); if (u <= 0) return new List<int>(); a = app.Substring(0, u) + "_"; b = app.Substring(u + 1); }
+            List<int> r = new List<int>();
+            foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses())
+            {
+                int pid = p.Id; p.Dispose();
+                string path = Sys.PathOf(pid);
+                if (path == null) continue;
+                if (a == null ? path.Equals(app, StringComparison.OrdinalIgnoreCase) : InPackage(path, a, b)) r.Add(pid);
+            }
+            return r;
+        }
+
+        private static bool InPackage(string path, string name, string publisher)
+        {
+            foreach (string part in path.Split('\\'))
+                if (part.StartsWith(name, StringComparison.OrdinalIgnoreCase) && part.EndsWith("_" + publisher, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+    }
+
+    // Mutes every microphone in Windows and remembers which ones it muted, also after a crash.
+    public sealed class MicCover
+    {
+        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+        private class Enumerator { }
+        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IEnumerator { [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out ICollection c); }
+        [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ICollection { [PreserveSig] int GetCount(out uint n); [PreserveSig] int Item(uint i, out IDevice d); }
+        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IDevice
+        {
+            [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+            [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+            [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        }
+        [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IVolume
+        {
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr p); [PreserveSig] int UnregisterControlChangeNotify(IntPtr p); [PreserveSig] int GetChannelCount(out uint n);
+            [PreserveSig] int SetMasterVolumeLevel(float v, ref Guid c); [PreserveSig] int SetMasterVolumeLevelScalar(float v, ref Guid c);
+            [PreserveSig] int GetMasterVolumeLevel(out float v); [PreserveSig] int GetMasterVolumeLevelScalar(out float v);
+            [PreserveSig] int SetChannelVolumeLevel(uint ch, float v, ref Guid c); [PreserveSig] int SetChannelVolumeLevelScalar(uint ch, float v, ref Guid c);
+            [PreserveSig] int GetChannelVolumeLevel(uint ch, out float v); [PreserveSig] int GetChannelVolumeLevelScalar(uint ch, out float v);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid c); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+        }
+
+        private static readonly string Note = "muted-microphones.txt";
+        private static string NoteFile { get { return Path.Combine(Straznik.Store.Dir, Note); } }
+        private readonly HashSet<string> ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool covered; private int last;
+        public Action Tampered;         // someone switched the microphone on while it was covered
+
+        // Calls f(id, muted) for every active microphone; f returns the new state or null to leave it alone.
+        private static int Each(Func<string, bool, bool?> f)
+        {
+            ICollection c; uint n; int done = 0; Guid none = Guid.Empty, iid = typeof(IVolume).GUID;
+            IEnumerator e = (IEnumerator)new Enumerator();
+            if (e.EnumAudioEndpoints(1, 1, out c) != 0 || c.GetCount(out n) != 0) return 0;
+            for (uint i = 0; i < n; i++)
+            {
+                IDevice d; string id; object o; bool muted;
+                if (c.Item(i, out d) != 0 || d.GetId(out id) != 0 || d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
+                IVolume v = (IVolume)o;
+                if (v.GetMute(out muted) != 0) continue;
+                done++;
+                bool? want = f(id, muted);
+                if (want.HasValue && want.Value != muted) v.SetMute(want.Value, ref none);
+            }
+            return done;
+        }
+
+        public static int Count() { return Each(delegate { return null; }); }
+
+        public void Set(bool on)
+        {
+            if (on && covered && Environment.TickCount - last < 400) return;      // the state is checked again a few times a second
+            if (!on && !covered) return;
+            last = Environment.TickCount;
+            bool added = false, tampered = false;
+            Each(delegate(string id, bool muted)
+            {
+                if (!on) return ours.Contains(id) ? (bool?)false : null;
+                if (muted) return null;
+                if (!ours.Add(id)) tampered = true; else added = true;
+                return true;
+            });
+            covered = on;
+            if (!on) { ours.Clear(); File.Delete(NoteFile); }
+            else if (added) { Directory.CreateDirectory(Straznik.Store.Dir); File.WriteAllLines(NoteFile, ours.ToArray()); }
+            if (tampered && Tampered != null) Tampered();
+        }
+
+        // Straznik was killed while the microphone was covered: switch it back on.
+        public static void Recover()
+        {
+            if (!File.Exists(NoteFile)) return;
+            HashSet<string> ids = new HashSet<string>(File.ReadAllLines(NoteFile), StringComparer.OrdinalIgnoreCase);
+            Each(delegate(string id, bool muted) { return ids.Contains(id) ? (bool?)false : null; });
+            File.Delete(NoteFile);
+        }
+    }
+
+    // Switches cameras and microphones off and on like Device Manager does. Not permanent: a restart of Windows brings them back.
+    public static class Devices
+    {
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Get_Device_ID_List_SizeW(out int len, string filter, uint flags);
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Get_Device_ID_ListW(string filter, char[] buf, int len, uint flags);
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Locate_DevNodeW(out uint dev, string id, uint flags);
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Disable_DevNode(uint dev, uint flags);
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Enable_DevNode(uint dev, uint flags);
+
+        private const string CameraClass = "{ca3e7ab9-b4c3-4ae6-8251-579ef933890f}", AudioClass = "{c166523c-fe0c-4a94-a586-f1a80cfbbf3e}";
+
+        private static List<string> List(string cls)
+        {
+            int len; const uint flags = 0x300;      // by class, only devices that are present
+            if (CM_Get_Device_ID_List_SizeW(out len, cls, flags) != 0 || len < 2) return new List<string>();
+            char[] b = new char[len];
+            if (CM_Get_Device_ID_ListW(cls, b, len, flags) != 0) return new List<string>();
+            return new string(b).Split('\0').Where(s => s.Length > 0).ToList();
+        }
+
+        public static List<string> Cameras() { return List(CameraClass); }
+        public static List<string> Microphones() { return List(AudioClass).Where(s => s.IndexOf("{0.0.1.", StringComparison.Ordinal) >= 0).ToList(); }
+
+        public static int Disable(IEnumerable<string> ids) { return ids.Count(id => { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Disable_DevNode(d, 5) == 0; }); }
+        public static int Enable(IEnumerable<string> ids) { return ids.Count(id => { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Enable_DevNode(d, 0) == 0; }); }
+    }
+
+    public sealed class RealHands : ISensorHands
+    {
+        private readonly MicCover mic = new MicCover();
+        private readonly List<string> cut = new List<string>();
+        private readonly List<RegistryKey> hives; private readonly string store;
+        public RealHands(List<RegistryKey> hives, string store, Action tampered) { this.hives = hives; this.store = store; mic.Tampered = tampered; }
+
+        public List<SensorUse> Active() { return Consent.Active(hives, store); }
+        public List<int> Pids(string app) { return Consent.Pids(app); }
+
+        public bool Freeze(int pid)
+        {
+            string path = Sys.PathOf(pid);
+            if (path == null) return false;
+            ProgramFacts p = Facts.OfFile(path);
+            return !p.Windows && Blocker.Freeze(pid, path);       // freezing parts of Windows could hang the computer
+        }
+
+        public void Resume(int pid) { string path = Sys.PathOf(pid); if (path != null) Blocker.Resume(pid, path); }
+        public void CoverMicrophone(bool on) { mic.Set(on); }
+
+        public bool CutCamera()
+        {
+            foreach (string id in Devices.Cameras()) if (!cut.Contains(id)) cut.Add(id);
+            return Devices.Disable(cut) > 0;
+        }
+
+        public void ReleaseCamera() { if (cut.Count > 0) { Devices.Enable(cut); cut.Clear(); } }
+    }
+
+    // Wakes the gate as soon as Windows writes a new record.
+    public sealed class SensorWatch : IDisposable
+    {
+        [DllImport("advapi32.dll")]
+        private static extern int RegNotifyChangeKeyValue(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, bool subtree, uint filter, Microsoft.Win32.SafeHandles.SafeWaitHandle ev, bool async);
+
+        private readonly List<RegistryKey> hives; private readonly string store;
+        private readonly SensorGate gate;
+        private readonly ManualResetEvent stop = new ManualResetEvent(false);
+        private Thread thread;
+
+        public SensorWatch(List<RegistryKey> hives, string store, ISensorHands hands, Action<SensorAsk> changed) { this.hives = hives; this.store = store; gate = new SensorGate(hands, changed); }
+
+        public void Answer(SensorAsk a, bool allow) { gate.Answer(a, allow); }
+        public void Start() { thread = new Thread(Work); thread.IsBackground = true; thread.Priority = ThreadPriority.Highest; thread.Start(); }
+        public void Dispose() { stop.Set(); if (thread != null) thread.Join(5000); }
+
+        private void Work()
+        {
+            List<RegistryKey> keys = new List<RegistryKey>();
+            foreach (RegistryKey h in hives) foreach (string s in new string[] { "webcam", "microphone" }) { RegistryKey k = h.OpenSubKey(store + "\\" + s); if (k != null && keys.Count < 60) keys.Add(k); }
+            AutoResetEvent[] ev = keys.Select(k => new AutoResetEvent(false)).ToArray();
+            for (int i = 0; i < keys.Count; i++) RegNotifyChangeKeyValue(keys[i].Handle, true, 5, ev[i].SafeWaitHandle, true);
+            WaitHandle[] wait = new WaitHandle[] { stop }.Concat(ev).ToArray();
+            while (true)
+            {
+                int i = WaitHandle.WaitAny(wait, 100);
+                if (i == 0) break;
+                if (i != WaitHandle.WaitTimeout) RegNotifyChangeKeyValue(keys[i - 1].Handle, true, 5, ev[i - 1].SafeWaitHandle, true);
+                try { gate.Poll(DateTime.Now); } catch (Exception) { }          // an app may be removed while it is being read
+            }
+            gate.Stop();
+            foreach (RegistryKey k in keys) k.Dispose();
+        }
+    }
+}

@@ -39,6 +39,8 @@ namespace Straznik
         private ulong session, trace;
         private IntPtr logfile = IntPtr.Zero, namePtr = IntPtr.Zero;
         private Thread thread;
+        private volatile bool closing;
+        public Action Ended;              // called when the session ends without Dispose
 
         public EtwSession(string name, EtwProvider[] providers, RecordHandler handler)
         {
@@ -98,7 +100,12 @@ namespace Straznik
                 Marshal.WriteIntPtr(logfile, 424, Marshal.GetFunctionPointerForDelegate(callback));
                 trace = OpenTraceW(logfile);
                 if (trace == ulong.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error());
-                thread = new Thread(delegate() { ProcessTrace(new ulong[] { trace }, 1, IntPtr.Zero, IntPtr.Zero); });
+                thread = new Thread(delegate()
+                {
+                    ProcessTrace(new ulong[] { trace }, 1, IntPtr.Zero, IntPtr.Zero);
+                    Action e = Ended;
+                    if (!closing && e != null) e();
+                });
                 thread.IsBackground = true;
                 thread.Start();
             }
@@ -107,6 +114,7 @@ namespace Straznik
 
         public void Dispose()
         {
+            closing = true;
             if (session != 0) { StopByName(); session = 0; }
             if (trace != 0 && trace != ulong.MaxValue) { CloseTrace(trace); trace = 0; }
             // Free the memory only once the thread has definitely stopped using it.

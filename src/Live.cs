@@ -116,11 +116,11 @@ namespace Straznik
         private readonly Dictionary<string, Seen> apps = new Dictionary<string, Seen>(StringComparer.OrdinalIgnoreCase);
         private readonly Func<int, string> pathOf;
         private readonly Func<int, int> parentOf;
-        private readonly string windows;
+        private readonly Func<string, bool> isWindows;
 
-        public LiveTracker(Func<int, string> pathOf, Func<int, int> parentOf, string windowsDir)
+        public LiveTracker(Func<int, string> pathOf, Func<int, int> parentOf, Func<string, bool> isWindows)
         {
-            this.pathOf = pathOf; this.parentOf = parentOf; windows = windowsDir.TrimEnd('\\') + "\\";
+            this.pathOf = pathOf; this.parentOf = parentOf; this.isWindows = isWindows;
         }
 
         public LiveRow Add(LiveHit h)
@@ -139,10 +139,10 @@ namespace Straznik
                     path = pp;
                     if (!Tools.Contains(Path.GetFileName(pp))) break;
                 }
-                if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) path = pathOf(h.Pid) ?? path;
+                if (isWindows(path)) path = pathOf(h.Pid) ?? path;
                 else via = " (via " + tool + ")";
             }
-            else if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) return null;   // Windows itself
+            else if (isWindows(path)) return null;   // Windows itself
 
             Seen s;
             if (!apps.TryGetValue(path, out s)) { s = new Seen(); apps[path] = s; }
@@ -159,7 +159,7 @@ namespace Straznik
 
             LiveRow r = new LiveRow();
             r.When = h.When; r.App = Path.GetFileName(path) + via; r.Path = path; r.Signal = h.Signal; r.Cat = h.Cat; r.Alarm = alarm;
-            if (alarm) r.AlarmText = r.App + " is collecting data about this computer: " + n + " different reads within 2 minutes.";
+            if (alarm) r.AlarmText = L.F("{0} is collecting data about this computer: {1} different reads within 2 minutes.", r.App, n);
             return r;
         }
     }

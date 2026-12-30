@@ -117,15 +117,15 @@ namespace Straznik
         {
             switch (c)
             {
-                case Cat.Machine: return "machine and hardware identifiers";
-                case Cat.Tpm: return "TPM chip keys";
-                case Cat.Security: return "antivirus and encryption status";
-                case Cat.Analysis: return "detection of virtual machines and analysis tools";
-                case Cat.Network: return "list of connections and ports";
-                case Cat.Input: return "keyboard and mouse activity";
-                case Cat.AntiFraud: return "anti-fraud service that recognises the browser";
-                case Cat.Managed: return "whether the computer belongs to a company or school";
-                default: return "known device inspection module";
+                case Cat.Machine: return L.T("machine and hardware identifiers");
+                case Cat.Tpm: return L.T("TPM chip keys");
+                case Cat.Security: return L.T("antivirus and encryption status");
+                case Cat.Analysis: return L.T("detection of virtual machines and analysis tools");
+                case Cat.Network: return L.T("list of connections and ports");
+                case Cat.Input: return L.T("keyboard and mouse activity");
+                case Cat.AntiFraud: return L.T("anti-fraud service that recognises the browser");
+                case Cat.Managed: return L.T("whether the computer belongs to a company or school");
+                default: return L.T("known device inspection module");
             }
         }
     }

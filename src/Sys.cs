@@ -83,9 +83,39 @@ namespace Straznik
             try
             {
                 IntPtr[] info = new IntPtr[6]; int ret;     // PROCESS_BASIC_INFORMATION
-                return NtQueryInformationProcess(h, 0, info, IntPtr.Size * 6, out ret) == 0 ? (int)info[5].ToInt64() : 0;
+                if (NtQueryInformationProcess(h, 0, info, IntPtr.Size * 6, out ret) != 0) return 0;
+                int parent = (int)info[5].ToInt64();
+                // Windows reuses process IDs: a "parent" younger than its child is a different program.
+                return StartTime(parent) > StartTime(pid) ? 0 : parent;
             }
             finally { CloseHandle(h); }
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+
+        public static long StartTime(int pid)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid);
+            if (h == IntPtr.Zero) return 0;
+            try { long c, e, k, u; return GetProcessTimes(h, out c, out e, out k, out u) ? c : 0; } finally { CloseHandle(h); }
+        }
+
+        [DllImport("ntdll.dll", EntryPoint = "NtQueryInformationProcess")]
+        private static extern int QueryProcessBuffer(IntPtr h, int cls, IntPtr buf, int len, out int ret);
+
+        public static string CommandLine(int pid)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid);
+            if (h == IntPtr.Zero) return null;
+            IntPtr b = Marshal.AllocHGlobal(70000);
+            try
+            {
+                int ret;                                    // ProcessCommandLineInformation: UNICODE_STRING followed by the text
+                if (QueryProcessBuffer(h, 60, b, 70000, out ret) != 0) return null;
+                return Marshal.PtrToStringUni(Marshal.ReadIntPtr(b, 8), (ushort)Marshal.ReadInt16(b, 0) / 2);
+            }
+            finally { Marshal.FreeHGlobal(b); CloseHandle(h); }
         }
 
         // Active internet connections per process (without connections inside the computer).
@@ -234,7 +264,7 @@ namespace Straznik
 
         public static string Signature(string exe)
         {
-            if (exe == null || !File.Exists(exe)) return "nieznany";
+            if (exe == null || !File.Exists(exe)) return "unknown";
             FileInfoW f = new FileInfoW();
             f.cb = (uint)Marshal.SizeOf(typeof(FileInfoW)); f.path = exe;
             IntPtr pf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(FileInfoW)));
@@ -245,13 +275,82 @@ namespace Straznik
                 t.cb = (uint)Marshal.SizeOf(typeof(TrustData)); t.ui = 2; t.choice = 1; t.file = pf; t.flags = 0x1000;
                 Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
                 int rc = WinVerifyTrust(new IntPtr(-1), ref action, ref t);
-                if (rc == unchecked((int)0x800B0100)) return "no signature";
+                if (rc == unchecked((int)0x800B0100)) return CatalogSignature(exe);
                 if (rc != 0) return "INVALID (0x" + rc.ToString("X8") + ")";
                 using (X509Certificate2 c = new X509Certificate2(X509Certificate.CreateFromSignedFile(exe)))
                     return "valid: " + c.GetNameInfo(X509NameType.SimpleName, false);
             }
-            catch (CryptographicException) { return "nieznany"; }
+            catch (CryptographicException) { return "unknown"; }
             finally { Marshal.DestroyStructure(pf, typeof(FileInfoW)); Marshal.FreeHGlobal(pf); }
+        }
+
+        // Files that belong to Windows carry no signature themselves: their hashes are listed in signed catalogs.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct CatalogInfo { public uint cb; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string file; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct TrustCatalog
+        {
+            public uint cb, version; [MarshalAs(UnmanagedType.LPWStr)] public string catalog, tag, member;
+            public IntPtr file, hash; public uint hashSize; public IntPtr context, admin;
+        }
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CryptCATAdminAcquireContext2(out IntPtr admin, IntPtr subsystem, string alg, IntPtr policy, uint flags);
+        [DllImport("wintrust.dll", SetLastError = true)]
+        private static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr admin, IntPtr file, ref uint size, byte[] hash, uint flags);
+        [DllImport("wintrust.dll", SetLastError = true)]
+        private static extern IntPtr CryptCATAdminEnumCatalogFromHash(IntPtr admin, byte[] hash, uint size, uint flags, IntPtr prev);
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CryptCATCatalogInfoFromContext(IntPtr cat, ref CatalogInfo info, uint flags);
+        [DllImport("wintrust.dll")]
+        private static extern bool CryptCATAdminReleaseCatalogContext(IntPtr admin, IntPtr cat, uint flags);
+        [DllImport("wintrust.dll")]
+        private static extern bool CryptCATAdminReleaseContext(IntPtr admin, uint flags);
+
+        private static string CatalogSignature(string exe)
+        {
+            foreach (string alg in new string[] { "SHA256", "SHA1" })
+            {
+                IntPtr admin, cat = IntPtr.Zero, pc = IntPtr.Zero;
+                if (!CryptCATAdminAcquireContext2(out admin, IntPtr.Zero, alg, IntPtr.Zero, 0)) continue;
+                try
+                {
+                    using (FileStream fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        uint n = 64; byte[] hash = new byte[64];
+                        IntPtr h = fs.SafeFileHandle.DangerousGetHandle();
+                        if (!CryptCATAdminCalcHashFromFileHandle2(admin, h, ref n, hash, 0)) continue;
+                        cat = CryptCATAdminEnumCatalogFromHash(admin, hash, n, 0, IntPtr.Zero);
+                        if (cat == IntPtr.Zero) continue;
+                        CatalogInfo ci = new CatalogInfo(); ci.cb = (uint)Marshal.SizeOf(typeof(CatalogInfo));
+                        if (!CryptCATCatalogInfoFromContext(cat, ref ci, 0)) continue;
+                        GCHandle gh = GCHandle.Alloc(hash, GCHandleType.Pinned);
+                        try
+                        {
+                            TrustCatalog tc = new TrustCatalog();
+                            tc.cb = (uint)Marshal.SizeOf(typeof(TrustCatalog)); tc.catalog = ci.file; tc.member = exe; tc.file = h;
+                            tc.tag = BitConverter.ToString(hash, 0, (int)n).Replace("-", ""); tc.hash = gh.AddrOfPinnedObject(); tc.hashSize = n; tc.admin = admin;
+                            pc = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TrustCatalog)));
+                            Marshal.StructureToPtr(tc, pc, false);
+                            TrustData t = new TrustData();
+                            t.cb = (uint)Marshal.SizeOf(typeof(TrustData)); t.ui = 2; t.choice = 2; t.file = pc; t.flags = 0x1000;
+                            Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+                            if (WinVerifyTrust(new IntPtr(-1), ref action, ref t) != 0) continue;
+                        }
+                        finally { gh.Free(); }
+                        using (X509Certificate2 c = new X509Certificate2(X509Certificate.CreateFromSignedFile(ci.file)))
+                            return "valid: " + c.GetNameInfo(X509NameType.SimpleName, false);
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                finally
+                {
+                    if (pc != IntPtr.Zero) { Marshal.DestroyStructure(pc, typeof(TrustCatalog)); Marshal.FreeHGlobal(pc); }
+                    if (cat != IntPtr.Zero) CryptCATAdminReleaseCatalogContext(admin, cat, 0);
+                    CryptCATAdminReleaseContext(admin, 0);
+                }
+            }
+            return "no signature";
         }
     }
 
@@ -326,7 +425,37 @@ namespace Straznik
             dynamic rules = Policy().Rules;
             foreach (string exe in Blocked())
                 if (exe.StartsWith(p, StringComparison.OrdinalIgnoreCase)) { rules.Remove(Prefix + exe); n++; }
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(KeepKey, true))
+                if (k != null)
+                    foreach (string name in k.GetValueNames())
+                        if (((k.GetValue(name) as string ?? "") + "\\").StartsWith(p, StringComparison.OrdinalIgnoreCase)) k.DeleteValue(name, false);
             return n;
+        }
+
+        // Rules apply to exact files. The app is remembered, so the block can be renewed after an update moves it.
+        private const string KeepKey = @"SOFTWARE\Straznik\Blocked";
+
+        public static void Keep(string appKey, string root)
+        {
+            using (RegistryKey k = Registry.LocalMachine.CreateSubKey(KeepKey)) k.SetValue(appKey, root.TrimEnd('\\'));
+        }
+
+        // Returns the names of the apps whose block had to be renewed.
+        public static List<string> Renew(List<AppEntry> apps)
+        {
+            List<string> res = new List<string>();
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(KeepKey))
+            {
+                if (k == null || k.ValueCount == 0) return res;
+                List<string> now = Blocked();
+                foreach (AppEntry a in apps)
+                {
+                    if (k.GetValue(a.Key) == null || ExesIn(a.Root).All(e => now.Contains(e, StringComparer.OrdinalIgnoreCase))) continue;
+                    Block(a.Root); Keep(a.Key, a.Root);
+                    res.Add(a.Name);
+                }
+            }
+            return res;
         }
     }
 }

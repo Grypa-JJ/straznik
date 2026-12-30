@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Straznik")]
 [assembly: AssemblyProduct("Straznik")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
 
 namespace Straznik
 {
@@ -26,15 +26,61 @@ namespace Straznik
                 case "--selftest": return SelfTest.Run(Opt(args, "--out"));
                 case "--admintest": return AdminTest.Run(Opt(args, "--out"));
                 case "--decoy": return Decoy.Run(args);
+                case "--install": return InstallMode();
+                case "--uninstall": return UninstallMode(args.Contains("--quiet"));
                 case "--fw-block":
                 case "--fw-unblock": return FirewallMode(mode, args);
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            L.LoadSaved();
+            if (mode != "--shot" && !OnlyOne(mode)) return 0;
+            if (!Sys.IsAdmin() || mode.Length == 0) try { MicCover.Recover(); } catch (System.Runtime.InteropServices.COMException) { }
             MainForm f = new MainForm(mode);
-            if (mode == "--shot") Shot(f, Opt(args, "--out"), Opt(args, "--tab"));
+            if (mode == "--shot") { if (Opt(args, "--lang") != null) { L.Load(Opt(args, "--lang")); f.Dispose(); f = new MainForm(mode); } Shot(f, Opt(args, "--out"), Opt(args, "--tab")); }
             Application.Run(f);
             return 0;
+        }
+
+        // Returns false when another copy is running or was started instead of this one.
+        private static bool OnlyOne(string mode)
+        {
+            if (mode.Length == 0 && Single.Exists()) { Single.ShowOther(); return false; }
+            if (mode.Length == 0 && Setup.RunningInstalled && !Sys.IsAdmin() && Setup.StartTask())
+            {
+                for (int i = 0; i < 50 && !Single.Exists(); i++) Thread.Sleep(200);      // the task starts it with administrator rights and without a window
+                Thread.Sleep(1500);
+                Single.ShowOther();
+                return false;
+            }
+            if (Single.Take(mode.Length == 0 ? 0 : 8000)) return true;                   // after a restart as administrator the old copy needs a moment to close
+            Single.ShowOther();
+            return false;
+        }
+
+        public static int InstallMode()
+        {
+            try { Setup.Install(); return 0; }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Straznik", MessageBoxButtons.OK, MessageBoxIcon.Error); return 3; }
+        }
+
+        private static int UninstallMode(bool quiet)
+        {
+            L.LoadSaved();
+            try
+            {
+                if (!quiet && MessageBox.Show(L.T("Uninstall Straznik?\n\nThis removes the program, its reports and settings, the decoy files and all internet blocks added by Straznik. The camera and microphone go back to normal."), "Straznik",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
+                if (!Sys.IsAdmin())
+                {
+                    System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, "--uninstall --quiet"); si.UseShellExecute = true; si.Verb = "runas";
+                    System.Diagnostics.Process.Start(si).Dispose();
+                    return 0;
+                }
+                Setup.Remove();
+                return 0;
+            }
+            catch (System.ComponentModel.Win32Exception ex) { return ex.NativeErrorCode == 1223 ? 1 : 3; }
         }
 
         private static string Opt(string[] a, string name)
@@ -71,7 +117,7 @@ namespace Straznik
             try
             {
                 if (a.Length < 2 || !Path.IsPathRooted(a[1])) return 3;
-                if (mode == "--fw-block") Firewall.Block(a[1]); else Firewall.Unblock(a[1]);
+                if (mode == "--fw-block") { Firewall.Block(a[1]); if (a.Length > 2 && a[2].Length > 0) Firewall.Keep(a[2], a[1]); } else Firewall.Unblock(a[1]);
                 return 0;
             }
             catch (Exception ex)

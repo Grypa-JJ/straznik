@@ -242,15 +242,14 @@ namespace Straznik
                 if (c.Count >= 3) wide.Add(f);
             }
             if (known.Count > 0)
-                r.Reasons.Add("Found traces of a known device inspection module: " + Join(known.Select(f => f.Rel)) + ".");
+                r.Reasons.Add(L.F("Found traces of a known device inspection module: {0}.", Join(known.Select(f => f.Rel))));
             if (opaque.Count > 0)
-                r.Reasons.Add("Encrypted files whose contents cannot be checked: " + Join(opaque) + ".");
+                r.Reasons.Add(L.F("Encrypted files whose contents cannot be checked: {0}.", Join(opaque)));
             if (fraud.Count > 0)
-                r.Reasons.Add("Contains settings or addresses of an anti-fraud service that recognises a device by its browser traits: " + Join(fraud)
-                    + ". The scan cannot tell whether it is turned on or what it sends.");
+                r.Reasons.Add(L.F("Contains settings or addresses of an anti-fraud service that recognises a device by its browser traits: {0}. The scan cannot tell whether it is turned on or what it sends.", Join(fraud)));
             foreach (FileInfoHit f in wide)
-                r.Reasons.Add("The file " + f.Rel + " is able to read many kinds of data about the computer: "
-                    + string.Join(", ", StrongCats(f).Where(c => c != Cat.KnownModule && c != Cat.AntiFraud).Select(c => Rules.Describe(c)).ToArray()) + ".");
+                r.Reasons.Add(L.F("The file {0} is able to read many kinds of data about the computer: {1}.", f.Rel,
+                    string.Join(", ", StrongCats(f).Where(c => c != Cat.KnownModule && c != Cat.AntiFraud).Select(c => Rules.Describe(c)).ToArray())));
 
             if (known.Count > 0 || (opaque.Count > 0 && wide.Count > 0)) r.Level = Level.Red;
             else if (opaque.Count > 0 || wide.Count > 0 || fraud.Count > 0) r.Level = Level.Yellow;
@@ -264,12 +263,11 @@ namespace Straznik
             {
                 FileInfoHit o; old.TryGetValue(f.Rel, out o);
                 if (o != null && o.Sha == f.Sha) continue;
-                foreach (string p in f.Opaque) if (o == null || !o.Opaque.Contains(p)) r.Changes.Add("New encrypted file: " + p);
+                foreach (string p in f.Opaque) if (o == null || !o.Opaque.Contains(p)) r.Changes.Add(L.F("New encrypted file: {0}", p));
                 HashSet<Cat> now = StrongCats(f);
                 if (o != null) now.ExceptWith(StrongCats(o));
                 if (now.Count > 0)
-                    r.Changes.Add((o == null ? "New file " : "Changed file ") + f.Rel + " reaches for: "
-                        + string.Join(", ", now.Select(c => Rules.Describe(c)).ToArray()));
+                    r.Changes.Add(L.F(o == null ? "New file {0} reaches for: {1}" : "Changed file {0} reaches for: {1}", f.Rel, string.Join(", ", now.Select(c => Rules.Describe(c)).ToArray())));
             }
         }
 
@@ -277,7 +275,7 @@ namespace Straznik
         {
             List<string> l = items.Distinct().ToList();
             string s = string.Join(", ", l.Take(6).ToArray());
-            return l.Count > 6 ? s + " i " + (l.Count - 6) + " innych" : s;
+            return l.Count > 6 ? s + " " + L.F("and {0} more", l.Count - 6) : s;
         }
 
         public static string Report(ScanResult r)
@@ -286,32 +284,31 @@ namespace Straznik
             b.AppendLine(r.Name);
             b.AppendLine(LevelText(r.Level));
             b.AppendLine();
-            if (r.Reasons.Count == 0) b.AppendLine("No encrypted modules or files that collect many kinds of computer data were found.");
+            if (r.Reasons.Count == 0) b.AppendLine(L.T("No encrypted modules or files that collect many kinds of computer data were found."));
             foreach (string s in r.Reasons) b.AppendLine("• " + s);
             if (r.Level == Level.Yellow)
-                b.AppendLine("Yellow does not mean danger. Browsers (Chrome, Edge) and enterprise software contain such code for normal reasons.");
+                b.AppendLine(L.T("Yellow does not mean danger. Browsers (Chrome, Edge) and enterprise software contain such code for normal reasons."));
             if (r.HadPrevious)
             {
                 b.AppendLine();
-                b.AppendLine(r.Changes.Count == 0 ? "Nothing suspicious was added since the previous scan." : "Changes since the previous scan:");
+                b.AppendLine(r.Changes.Count == 0 ? L.T("Nothing suspicious was added since the previous scan.") : L.T("Changes since the previous scan:"));
                 foreach (string s in r.Changes.Take(30)) b.AppendLine("• " + s);
             }
             b.AppendLine();
-            b.AppendLine("Details (a name being present does not mean the program uses it):");
+            b.AppendLine(L.T("Details (a name being present does not mean the program uses it):"));
             foreach (FileInfoHit f in r.Files.Where(x => x.Hits.Count > 0).OrderByDescending(x => StrongCats(x).Count).Take(40))
                 b.AppendLine("  " + f.Rel + ": " + string.Join(", ", f.Hits.ToArray()));
             b.AppendLine();
-            b.AppendLine("Folder: " + r.Root);
-            b.AppendLine("Files checked: " + r.Files.Count + (r.Unreadable > 0 ? ", no access: " + r.Unreadable : "")
-                + (r.Truncated ? ". Note: the folder is very large, only the first " + MaxFiles + " files were checked" : "") + ".");
-            b.AppendLine("Scanned: " + r.When.ToString("yyyy-MM-dd HH:mm"));
+            b.AppendLine(L.F("Folder: {0}", r.Root));
+            b.AppendLine(L.F("Files checked: {0}, no access: {1}.", r.Files.Count, r.Unreadable) + (r.Truncated ? " " + L.F("The folder is very large, only the first {0} files were checked.", MaxFiles) : ""));
+            b.AppendLine(L.F("Scanned: {0}", r.When.ToString("yyyy-MM-dd HH:mm")));
             return b.ToString();
         }
 
         public static string LevelText(Level l)
         {
-            return l == Level.Red ? "RED: looks like a device inspection module"
-                 : l == Level.Yellow ? "YELLOW: worth a look" : "GREEN: nothing suspicious";
+            return l == Level.Red ? L.T("RED: looks like a device inspection module")
+                 : l == Level.Yellow ? L.T("YELLOW: worth a look") : L.T("GREEN: nothing suspicious");
         }
     }
 

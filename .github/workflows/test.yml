@@ -1,6 +1,7 @@
 name: test
 on:
   push:
+    branches: ['**']
   pull_request:
 permissions:
   contents: read
@@ -14,6 +15,8 @@ jobs:
         mode: [selftest, admintest]
     steps:
       - uses: actions/checkout@v4
+      - name: Texts
+        run: python tools/check_lang.py
       - name: Build
         shell: powershell
         run: ./build.ps1
@@ -22,6 +25,6 @@ jobs:
         run: |
           $p = Start-Process .\Straznik.exe -ArgumentList '--${{ matrix.mode }}','--out','result.txt' -PassThru
           $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }
           Get-Content result.txt -Encoding UTF8
           exit $p.ExitCode

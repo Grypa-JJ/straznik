@@ -17,7 +17,12 @@ namespace Straznik
     {
         // Fine in themselves, but they run other people's code.
         private static readonly HashSet<string> Scripts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe" };
+            { "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe",
+              "curl.exe", "ftp.exe", "bitsadmin.exe", "certutil.exe", "msbuild.exe", "installutil.exe" };
+        // Windows tools that copy or read files on behalf of the program that started them.
+        private static readonly HashSet<string> Tools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "esentutl.exe", "robocopy.exe", "xcopy.exe", "replace.exe", "makecab.exe", "expand.exe", "extrac32.exe", "tar.exe", "findstr.exe", "find.exe", "sort.exe", "more.com", "print.exe",
+              "forfiles.exe", "diskshadow.exe", "wbadmin.exe" };
 
         private static readonly Dictionary<string, ProgramFacts> cache = new Dictionary<string, ProgramFacts>(StringComparer.OrdinalIgnoreCase);
 
@@ -38,14 +43,17 @@ namespace Straznik
                 f = new ProgramFacts();
                 f.Path = path; f.File = Path.GetFileName(path);
                 f.Script = Scripts.Contains(f.File);
-                f.Windows = Under(path, Sys.WindowsDir);
+                f.Signature = Sys.Signature(path);
+                f.Signed = f.Signature.StartsWith("valid", StringComparison.Ordinal);
+                f.Microsoft = f.Signature.StartsWith("valid: Microsoft ", StringComparison.Ordinal);
+                bool inWindows = Under(path, Sys.WindowsDir);
+                // The folder alone proves nothing: ordinary programs can write to some folders inside Windows.
+                f.Windows = inWindows && f.Microsoft;
+                f.Tool = f.Windows && Tools.Contains(f.File);
                 f.SafePlace = f.Windows || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
                 string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                f.RiskyPlace = Under(path, Path.GetTempPath()) || path.IndexOf("\\AppData\\Local\\Temp\\", StringComparison.OrdinalIgnoreCase) >= 0
+                f.RiskyPlace = Under(path, Path.GetTempPath()) || path.IndexOf("\\AppData\\Local\\Temp\\", StringComparison.OrdinalIgnoreCase) >= 0 || (inWindows && !f.Signed)
                     || path.IndexOf("\\Downloads\\", StringComparison.OrdinalIgnoreCase) >= 0 || Under(path, Path.Combine(home, "Downloads")) || path.IndexOf("\\Users\\Public\\", StringComparison.OrdinalIgnoreCase) >= 0;
-                // Windows files are signed through a separate catalog, and only an administrator can write there.
-                f.Signature = f.Windows ? "Windows component" : Sys.Signature(path);
-                f.Signed = f.Windows || f.Signature.StartsWith("valid", StringComparison.Ordinal);
                 cache[key] = f;
                 return f;
             }
@@ -65,14 +73,18 @@ namespace Straznik
         private static string Id(ProgramFacts p)
         {
             // A signed program is recognised by publisher and name (survives updates), an unsigned one by its contents.
-            if (p.Signed) return "podpis|" + p.Signature + "|" + p.File.ToLowerInvariant();
+            if (p.Signed) return "signed|" + p.Signature + "|" + p.File.ToLowerInvariant();
             using (SHA256 sha = new SHA256Cng())
             using (FileStream fs = new FileStream(p.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 return "sha256|" + BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
         }
 
+        // Trusting an interpreter or a copying tool would trust every script and every program that uses it.
+        public static bool CanTrust(ProgramFacts p) { return !p.Script && !p.Tool; }
+
         public static bool IsTrusted(ProgramFacts p)
         {
+            if (!CanTrust(p)) return false;
             using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key + @"\Trusted"))
             {
                 if (k == null || k.ValueCount == 0) return false;
@@ -85,16 +97,31 @@ namespace Straznik
             using (RegistryKey k = Registry.LocalMachine.CreateSubKey(Key + @"\Trusted")) k.SetValue(Id(p), p.Path);
         }
 
-        public static void Remove(ProgramFacts p)
+        // Identifier -> path of the program at the time it was trusted.
+        public static Dictionary<string, string> All()
         {
-            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key + @"\Trusted", true)) if (k != null) k.DeleteValue(Id(p), false);
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key + @"\Trusted"))
+                if (k != null) foreach (string n in k.GetValueNames()) d[n] = k.GetValue(n) as string ?? n;
+            return d;
         }
 
-        public static bool AutoBlock
+        public static void Remove(string id)
         {
-            get { using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key)) return k == null || !(k.GetValue("AutoBlock") is int) || (int)k.GetValue("AutoBlock") != 0; }
-            set { using (RegistryKey k = Registry.LocalMachine.CreateSubKey(Key)) k.SetValue("AutoBlock", value ? 1 : 0, RegistryValueKind.DWord); }
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key + @"\Trusted", true)) if (k != null) k.DeleteValue(id, false);
         }
+
+        public static int Get(string name, int standard)
+        {
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key)) { object v = k == null ? null : k.GetValue(name); return v is int ? (int)v : standard; }
+        }
+
+        public static void Set(string name, int value)
+        {
+            using (RegistryKey k = Registry.LocalMachine.CreateSubKey(Key)) k.SetValue(name, value, RegistryValueKind.DWord);
+        }
+
+        public static bool AutoBlock { get { return Get("AutoBlock", 1) != 0; } set { Set("AutoBlock", value ? 1 : 0); } }
     }
 
     // Freezing is reversible: the program stops where it is and can continue without losing data.
@@ -140,13 +167,13 @@ namespace Straznik
         public static void Block(Incident i)
         {
             i.Frozen = Freeze(i.Pid, i.Program.Path);
-            i.Actions.Add(i.Frozen ? "The program was frozen. It does nothing until you decide what happens next."
-                                   : "The program could not be frozen (it has already exited or Windows protects it).");
-            if (i.Program.Windows || i.Program.Script)
-                i.Actions.Add("The network was not cut off, because other programs also use " + i.Program.File + ".");
+            i.Actions.Add(i.Frozen ? L.T("The program was frozen. It does nothing until you decide what happens next.")
+                                   : L.T("The program could not be frozen (it has already exited or Windows protects it)."));
+            if (i.Program.Windows || i.Program.Script || i.Program.Tool)
+                i.Actions.Add(L.F("The network was not cut off, because other programs also use {0}.", i.Program.File));
             else
-                try { Firewall.BlockExe(i.Program.Path); i.Actions.Add("Windows Firewall now blocks it from sending data."); }
-                catch (Exception ex) { i.Actions.Add("The firewall rule could not be added: " + ex.Message); }
+                try { Firewall.BlockExe(i.Program.Path); i.Actions.Add(L.T("Windows Firewall now blocks it from sending data.")); }
+                catch (Exception ex) { i.Actions.Add(L.F("The firewall rule could not be added: {0}", ex.Message)); }
         }
     }
 
@@ -169,56 +196,61 @@ namespace Straznik
         {
             bool block = i.Risk == Risk.Block;
             StringBuilder b = new StringBuilder();
-            b.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Report: ").Append(E(i.Program.File)).Append("</title><style>")
+            b.Append("<!DOCTYPE html><html lang=\"").Append(L.Current).Append("\"><head><meta charset=\"utf-8\"><title>").Append(E(L.F("Report: {0}", i.Program.File))).Append("</title><style>")
              .Append("body{font:16px/1.55 'Segoe UI',sans-serif;max-width:820px;margin:32px auto;padding:0 20px;color:#1c1c1c;background:#fff}")
              .Append("h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 8px}.w{padding:12px 16px;border-radius:6px;margin:16px 0;color:#fff;background:").Append(block ? "#a32020" : "#8a6100").Append("}")
              .Append("table{border-collapse:collapse;width:100%}td{padding:7px 10px;border-bottom:1px solid #ddd;vertical-align:top;overflow-wrap:anywhere}td.p{text-align:right;white-space:nowrap;font-weight:600}li{overflow-wrap:anywhere}.g{color:#5a5a5a}</style></head><body>");
             b.Append("<h1>").Append(E(i.Program.File)).Append("</h1><div class=\"g\">").Append(i.When.ToString("yyyy-MM-dd HH:mm:ss")).Append("</div>");
-            b.Append("<div class=\"w\">").Append(block ? "High risk: this program behaves like a data stealer." : "Warning: this program behaves unusually.").Append("</div>");
+            b.Append("<div class=\"w\">").Append(block ? L.T("High risk: this program behaves like a data stealer.") : L.T("Warning: this program behaves unusually.")).Append("</div>");
 
-            b.Append("<h2>Why</h2><table>");
+            b.Append("<h2>" + E(L.T("Why")) + "</h2><table>");
             foreach (Reason r in i.Reasons) b.Append("<tr><td>").Append(E(r.Text)).Append("</td><td class=\"p\">").Append(r.Points > 0 ? "+" : "").Append(r.Points).Append("</td></tr>");
-            b.Append("<tr><td><b>Total</b> (warning from ").Append(GuardEngine.WarnAt).Append(", block from ").Append(GuardEngine.BlockAt).Append(")</td><td class=\"p\">").Append(i.Score).Append("</td></tr></table>");
+            b.Append("<tr><td><b>").Append(E(L.F("Total (warning from {0}, block from {1})", GuardEngine.WarnAt, GuardEngine.BlockAt))).Append("</b></td><td class=\"p\">").Append(i.Score).Append("</td></tr></table>");
 
-            b.Append("<h2>What Straznik did</h2><ul>");
+            b.Append("<h2>" + E(L.T("What Straznik did")) + "</h2><ul>");
             foreach (string a in i.Actions) b.Append("<li>").Append(E(a)).Append("</li>");
-            b.Append("</ul><h2>What you can do</h2><ul>");
+            b.Append("</ul><h2>" + E(L.T("What you can do")) + "</h2><ul>");
             foreach (string a in Advice(i)) b.Append("<li>").Append(E(a)).Append("</li>");
             b.Append("</ul>");
 
-            b.Append("<h2>Program</h2><table><tr><td>File</td><td>").Append(E(i.Program.Path)).Append("</td></tr><tr><td>Signature</td><td>").Append(E(i.Program.Signature))
-             .Append("</td></tr><tr><td>Started by</td><td>").Append(E(i.StartedBy ?? "unknown")).Append("</td></tr><tr><td>Process ID</td><td>").Append(i.Pid).Append("</td></tr></table>");
+            b.Append("<h2>").Append(E(L.T("Program"))).Append("</h2><table>");
+            Row(b, L.T("File"), i.Program.Path); Row(b, L.T("Signature"), i.Program.Signature); Row(b, L.T("Started by"), i.StartedBy ?? L.T("unknown")); Row(b, L.T("Process ID"), i.Pid.ToString());
+            b.Append("</table>");
 
-            List(b, "Files it read", i.Files.Select(f => GuardSession.DosPath(f)).ToList(), 60);
-            List(b, "What the samples contain (the data itself is not stored)", i.Samples.Select(f => GuardSession.DosPath(f)).ToList(), 20);
-            b.Append("<h2>Data sent</h2><p>").Append(i.Sent == 0 ? "The program had sent nothing by the time this report was saved." : "After reading the files, the program sent " + GuardEngine.Size(i.Sent) + ".").Append("</p>");
-            List(b, "Addresses it sent to", i.Addresses, 30);
+            List(b, L.T("Files it read"), i.Files.Select(f => GuardSession.DosPath(f)).ToList(), 60);
+            List(b, L.T("Files it changed"), i.Changed.Select(f => GuardSession.DosPath(f)).ToList(), 60);
+            List(b, L.T("What the samples contain (the data itself is not stored)"), i.Samples.Select(f => GuardSession.DosPath(f)).ToList(), 20);
+            b.Append("<h2>" + E(L.T("Data sent")) + "</h2><p>").Append(i.Sent == 0 ? L.T("The program had sent nothing by the time this report was saved.") : L.F("After reading the files, the program sent {0}.", GuardEngine.Size(i.Sent))).Append("</p>");
+            List(b, L.T("Addresses it sent to"), i.Addresses, 30);
 
-            b.Append("<h2>What this report cannot know</h2><p class=\"g\">Network traffic is encrypted, so the exact contents cannot be seen. Straznik infers from which files the program read and how much it sent afterwards. A legitimate program, such as a backup tool, can look similar.</p></body></html>");
+            b.Append("<h2>").Append(E(L.T("What this report cannot know"))).Append("</h2><p class=\"g\">").Append(E(L.T("Network traffic is encrypted, so the exact contents cannot be seen. Straznik infers from which files the program read and how much it sent afterwards. A legitimate program, such as a backup tool, can look similar."))).Append("</p></body></html>");
             return b.ToString();
         }
+
+        private static void Row(StringBuilder b, string name, string value) { b.Append("<tr><td>").Append(E(name)).Append("</td><td>").Append(E(value)).Append("</td></tr>"); }
 
         private static void List(StringBuilder b, string title, List<string> items, int max)
         {
             if (items.Count == 0) return;
             b.Append("<h2>").Append(E(title)).Append("</h2><ul>");
             foreach (string s in items.Take(max)) b.Append("<li>").Append(E(s)).Append("</li>");
-            if (items.Count > max) b.Append("<li>and ").Append(items.Count - max).Append(" more</li>");
+            if (items.Count > max) b.Append("<li>").Append(E(L.F("and {0} more", items.Count - max))).Append("</li>");
             b.Append("</ul>");
         }
 
         private static List<string> Advice(Incident i)
         {
             List<string> r = new List<string>();
-            r.Add("If you do not know this program, end it in Straznik and scan the computer with an antivirus.");
-            r.Add("If you know it and this is normal, choose \"Restore and trust\".");
+            r.Add(L.T("If you do not know this program, end it in Straznik and scan the computer with an antivirus."));
+            r.Add(Trust.CanTrust(i.Program) ? L.T("If you know it and this is normal, choose \"Restore and trust\".") : L.T("If you started it yourself, choose \"Restore once\". Straznik does not trust interpreters permanently, because any script could then use them."));
+            if (i.Broken > 0) r.Add(L.T("Unplug external drives and pause cloud sync now, so that good copies are not overwritten. Restore the damaged files from a backup or from the version history of your cloud drive."));
             if (i.Sent >= 1024)
             {
-                if (i.Kinds.Contains(Kind.Browser)) r.Add("Browser passwords may have leaked. Change them on another device, starting with email and banking, and sign out of all sessions.");
-                if (i.Kinds.Contains(Kind.Wallet)) r.Add("Move the funds to a new wallet with a different key.");
-                if (i.Kinds.Contains(Kind.Messenger)) r.Add("Sign out all devices in the messenger settings.");
-                if (i.Kinds.Contains(Kind.Keys)) r.Add("Revoke the keys and tokens from the file list and create new ones.");
-                if (i.Samples.Any(s => s.Contains("PESEL"))) r.Add("The files contained a Polish national ID number. Consider blocking it (PESEL) in the mObywatel app.");
+                if (i.Kinds.Contains(Kind.Browser)) r.Add(L.T("Browser passwords may have leaked. Change them on another device, starting with email and banking, and sign out of all sessions."));
+                if (i.Kinds.Contains(Kind.Wallet)) r.Add(L.T("Move the funds to a new wallet with a different key."));
+                if (i.Kinds.Contains(Kind.Messenger)) r.Add(L.T("Sign out all devices in the messenger settings."));
+                if (i.Kinds.Contains(Kind.Keys)) r.Add(L.T("Revoke the keys and tokens from the file list and create new ones."));
+                if (i.Samples.Any(s => s.Contains("PESEL"))) r.Add(L.T("The files contained a Polish national ID number. Consider blocking it (PESEL) in the mObywatel app."));
             }
             return r;
         }

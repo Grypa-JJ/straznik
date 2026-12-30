@@ -26,25 +26,56 @@ namespace Straznik
         }
     }
 
-    // Harmless stand-in for a data stealer, used only by the tests. It reads the fake file it is given
-    // and sends zeros (never the file) to 192.0.2.1, an address reserved for documentation that leads nowhere.
+    // Harmless stand-in for malware, used only by the tests. It works on the fake files it is given
+    // and sends zeros (never the files) to 192.0.2.1, an address reserved for documentation that leads nowhere.
     internal static class Decoy
     {
         public static int Run(string[] a)
         {
             if (a.Length < 4) return 3;
             string file = a[1], beat = a[2], mode = a[3];
-            if (mode == "copy") File.Copy(file, beat + ".copy", true);
-            else if (mode == "read") File.ReadAllBytes(file);
+            if (mode == "read") File.ReadAllBytes(file);
+            else if (mode == "copy" || mode == "thief") File.Copy(file, beat + ".copy", true);
+            else if (mode == "tool") Tool("esentutl.exe", "/y \"" + file + "\" /d \"" + beat + ".copy\" /o");
+            else if (mode == "ransom") Scramble(file);
+            else if (mode == "use") { Use(file, true); }
+            if (mode == "thief") return 0;                    // makes the copy and leaves: another program sends it
             byte[] zeros = new byte[1200];
+            bool quiet = mode == "idle" || mode == "use" || mode == "ransom";
             using (UdpClient u = new UdpClient())
                 for (int i = 1; i <= 200; i++)
                 {
-                    if (mode != "idle") try { u.Send(zeros, zeros.Length, "192.0.2.1", 9); } catch (SocketException) { }
+                    if (!quiet) try { u.Send(zeros, zeros.Length, "192.0.2.1", 9); } catch (SocketException) { }
                     File.WriteAllText(beat, i.ToString());
                     Thread.Sleep(100);
                 }
             return 0;
+        }
+
+        private static void Tool(string exe, string args)
+        {
+            ProcessStartInfo si = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, exe), args);
+            si.UseShellExecute = false; si.CreateNoWindow = true;
+            using (Process p = Process.Start(si)) p.WaitForExit(10000);
+        }
+
+        // Overwrites made-up documents in the test folder with random data.
+        private static void Scramble(string dir)
+        {
+            if (dir.IndexOf("straznik-", StringComparison.Ordinal) < 0) return;
+            Random r = new Random(3); byte[] b = new byte[20000];
+            foreach (string f in Directory.GetFiles(dir)) { r.NextBytes(b); File.WriteAllBytes(f, b); File.Move(f, f + ".locked"); Thread.Sleep(20); }
+        }
+
+        // Writes the same record Windows writes when a program starts using the microphone, but in a test key.
+        public static void Use(string key, bool on)
+        {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key + "\\NonPackaged\\" + exe.Replace('\\', '#')))
+            {
+                k.SetValue("LastUsedTimeStop", on ? 0L : DateTime.Now.ToFileTimeUtc(), Microsoft.Win32.RegistryValueKind.QWord);
+                if (on) k.SetValue("LastUsedTimeStart", DateTime.Now.ToFileTimeUtc(), Microsoft.Win32.RegistryValueKind.QWord);
+            }
         }
 
         public static int Beat(string f)
@@ -75,7 +106,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Sampling(dir); Events(); Reporting(); Freezing(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -196,7 +227,7 @@ namespace Straznik
             Check("live: WMI query with the client process ID", w != null && w.Pid == 4321 && w.Signal == "WMI: Win32_BIOS");
 
             Dictionary<int, string> paths = new Dictionary<int, string> { { 1, @"C:\Apps\bad.exe" }, { 2, @"C:\Windows\System32\reg.exe" }, { 3, @"C:\Windows\System32\svchost.exe" } };
-            LiveTracker k = new LiveTracker(delegate(int p) { string s; paths.TryGetValue(p, out s); return s; }, delegate(int p) { return p == 2 ? 1 : 0; }, @"C:\Windows");
+            LiveTracker k = new LiveTracker(delegate(int p) { string s; paths.TryGetValue(p, out s); return s; }, delegate(int p) { return p == 2 ? 1 : 0; }, delegate(string p) { return p.StartsWith(@"C:\Windows\"); });
             LiveRow r1 = k.Add(New(1, "a", Cat.Machine)), rep = k.Add(New(1, "a", Cat.Machine)), sys = k.Add(New(3, "a", Cat.Machine)), r2 = k.Add(New(2, "b", Cat.Security));
             Check("tracker: a single read raises no alarm", r1 != null && !r1.Alarm);
             Check("tracker: repeats and Windows itself ignored", rep == null && sys == null);
@@ -264,6 +295,182 @@ namespace Straznik
                 && FileRules.Classify(Home + @".ssh\known_hosts") == null && FileRules.Classify(Home + @"AppData\Roaming\discord\Network\Cookies") == null);
         }
 
+        // Several programs working together. pid 7: the thief, 8: a tool or helper it started, 9: an unrelated program.
+        private static List<Incident> Team(ProgramFacts seven, ProgramFacts eight, ProgramFacts nine, Action<GuardEngine> scenario)
+        {
+            List<Incident> r = new List<Incident>();
+            GuardEngine e = new GuardEngine(delegate(int p) { return p == 7 ? seven : p == 8 ? eight : p == 9 ? nine : null; }, delegate { return false; }, delegate { return 100000; }, delegate { return new List<string>(); }, r.Add);
+            e.Parent = delegate(int p) { return p == 8 ? 7 : 0; };
+            scenario(e);
+            return r;
+        }
+
+        private static void Chains()
+        {
+            ProgramFacts bad = Prog("x.exe", false, false), good = Prog("other.exe", true, false), tool = Prog("esentutl.exe", true, false), ps = Prog("powershell.exe", true, false), shell = Prog("explorer.exe", true, false);
+            tool.Windows = tool.Tool = tool.Microsoft = true; ps.Windows = ps.Script = ps.Microsoft = true; shell.Windows = shell.Microsoft = true;
+            Sensitive s = FileRules.Classify(ChromeLogins);
+            List<Incident> a = Team(bad, tool, null, delegate(GuardEngine e) { e.Read(8, ChromeLogins, s, T0); });
+            Check("chain: a Windows tool copying passwords exposes the program that started it", a.Any(i => i.Pid == 7 && i.Risk == Risk.Block) && a.Any(i => i.Pid == 8));
+            a = Team(shell, tool, null, delegate(GuardEngine e) { e.Read(8, ChromeLogins, s, T0); });
+            Check("chain: Explorer is not blamed for a tool the user started", a.All(i => i.Pid == 8));
+            a = Team(bad, tool, null, delegate(GuardEngine e) { for (int i = 0; i < 60; i++) e.Read(8, Home + @"Documents\f" + i + ".pdf", FileRules.Classify(Home + @"Documents\f1.pdf"), T0); });
+            Check("chain: copying your own documents with a tool is normal", a.Count == 0);
+            a = Team(good, bad, null, delegate(GuardEngine e) { e.Read(7, ChromeLogins, s, T0); e.Read(7, Home + @".ssh\id_rsa", FileRules.Classify(Home + @".ssh\id_rsa"), T0); e.Send(8, 50000, "203.0.113.5", T0.AddSeconds(1)); e.Tick(T0.AddSeconds(2)); });
+            Check("chain: data sent by a helper counts for the program that read the secrets", a.Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Sent == 50000));
+            a = Team(bad, null, Prog("sender.exe", false, false), delegate(GuardEngine e) { e.Read(7, ChromeLogins, s, T0); e.Wrote(7, "t.bin", T0); e.ReadCopy(9, "T.BIN", T0.AddSeconds(30)); });
+            Check("chain: whoever reads the stolen copy is caught too", a.Any(i => i.Pid == 9 && i.Risk == Risk.Block && i.Reasons[0].Text.Contains("copy made by x.exe")));
+            a = Team(good, null, bad, delegate(GuardEngine e) { e.Wrote(7, "t.bin", T0); e.ReadCopy(9, "t.bin", T0); });
+            Check("chain: ordinary files passed between programs are ignored", a.Count == 0);
+            a = Play(ps, false, null, delegate(GuardEngine e) { e.AllowOnce(7, ps.Path); Touch(e, ChromeLogins, 0); });
+            Check("once: a script allowed once continues", a.Count == 0);
+            Check("trust: interpreters and copying tools can never be trusted for good", !Trust.CanTrust(ps) && !Trust.CanTrust(tool) && Trust.CanTrust(good));
+
+            Sensitive remote = new Sensitive(Kind.Remote, "chrome.exe"), decoy = FileRules.Classify(Home + @"Documents\" + FileRules.DecoyNames[0]);
+            Check("remote control: an unsigned program driving your browser is blocked", Top(Play(bad, false, null, delegate(GuardEngine e) { e.Read(7, "chrome", remote, T0); })) == Risk.Block);
+            Check("remote control: only with your real profile", GuardSession.RemoteControl("chrome.exe --remote-debugging-port=9222") && GuardSession.RemoteControl("chrome --remote-debugging-pipe --user-data-dir=\"C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data\"")
+                && !GuardSession.RemoteControl("chrome --remote-debugging-pipe --user-data-dir=C:\\Temp\\playwright") && !GuardSession.RemoteControl("chrome.exe --headless") && !GuardSession.RemoteControl(null));
+            Check("decoy: an unsigned program is blocked, a signed one gets a warning", decoy.Kind == Kind.Decoy && Top(Play(bad, false, null, delegate(GuardEngine e) { e.Read(7, "d", decoy, T0); })) == Risk.Block
+                && Top(Play(good, false, null, delegate(GuardEngine e) { e.Read(7, "d", decoy, T0); })) == Risk.Warning);
+            ProgramFacts av = Prog("MsMpEng.exe", true, false); av.Microsoft = true;
+            Check("decoy: Microsoft Defender may look at it", Top(Play(av, false, null, delegate(GuardEngine e) { e.Read(7, "d", decoy, T0); })) == Risk.None);
+        }
+
+        private static void Ransom(string dir)
+        {
+            string d = Path.Combine(dir, "ransom"); Directory.CreateDirectory(d);
+            byte[] rnd = Random(20000, 4), png = Random(20000, 5); png[0] = 0x89; png[1] = (byte)'P';
+            string locked = Path.Combine(d, "a.docx"), image = Path.Combine(d, "b.png"), text = Path.Combine(d, "c.txt");
+            File.WriteAllBytes(locked + ".locked", rnd); File.WriteAllBytes(image, png); File.WriteAllText(text, new string('a', 9000));
+            Check("damage: an encrypted and renamed document is recognised", Damage.IsBroken(locked));
+            Check("damage: a valid image and ordinary text are fine", !Damage.IsBroken(image) && !Damage.IsBroken(text) && !Damage.IsBroken(Path.Combine(d, "missing.pdf")));
+            Func<ProgramFacts, bool, int, Risk> run = delegate(ProgramFacts p, bool broken, int n)
+            {
+                return Top(Play(p, false, null, delegate(GuardEngine e) { e.IsBroken = delegate { return broken; }; for (int i = 0; i < n; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.1)); e.Tick(T0.AddSeconds(9)); }));
+            };
+            Check("ransomware: an unsigned program is blocked after three destroyed files", run(Prog("x.exe", false, false), true, 3) == Risk.Block);
+            Check("ransomware: a signed program is blocked when it destroys many files", run(Prog("x.exe", true, false), true, 60) == Risk.Block);
+            Check("ransomware: saving a few documents is normal", run(Prog("x.exe", false, false), false, 10) == Risk.None);
+            Check("ransomware: a signed photo editor saving many files is normal", run(Prog("photo.exe", true, false), false, 200) == Risk.None);
+        }
+
+        // ---- camera and microphone ----
+        private sealed class FakeHands : ISensorHands
+        {
+            public List<SensorUse> Uses = new List<SensorUse>(); public HashSet<int> Frozen = new HashSet<int>(); public bool Muted, Cut, CutWorks = true; public int Cuts;
+            public List<SensorUse> Active() { return Uses.ToList(); }
+            public List<int> Pids(string app) { return app.StartsWith("gone") ? new List<int>() : new List<int> { app[0] }; }
+            public bool Freeze(int pid) { return Frozen.Add(pid); }
+            public void Resume(int pid) { Frozen.Remove(pid); }
+            public void CoverMicrophone(bool on) { Muted = on; }
+            public bool CutCamera() { Cuts++; Cut = CutWorks; return CutWorks; }
+            public void ReleaseCamera() { Cut = false; }
+            public SensorUse Begin(string app, bool camera, long start) { SensorUse u = new SensorUse(); u.App = app; u.Camera = camera; u.Start = start; Uses.Add(u); return u; }
+        }
+
+        private static void Gate()
+        {
+            FakeHands h = new FakeHands(); List<SensorAsk> asks = new List<SensorAsk>();
+            SensorGate g = new SensorGate(h, delegate(SensorAsk a) { if (a.State == AskState.Asking) asks.Add(a); });
+            h.Begin("gone.exe", true, 5); g.Poll(T0);
+            Check("gate: the microphone is muted from the start, old records are ignored", h.Muted && asks.Count == 0);
+            SensorUse call = h.Begin("A.exe", false, 10); g.Poll(T0);
+            Check("gate: a program using the microphone is frozen and you are asked", asks.Count == 1 && h.Frozen.Contains('A') && h.Muted);
+            g.Answer(asks[0], true); g.Poll(T0.AddSeconds(3));
+            Check("gate: after your consent it continues and hears you", !h.Muted && h.Frozen.Count == 0);
+            h.Uses.Remove(call); g.Poll(T0.AddSeconds(4)); call = h.Begin("A.exe", false, 20); g.Poll(T0.AddSeconds(6));
+            Check("gate: restarting the stream within one call does not ask again", asks.Count == 1 && !h.Muted);
+            SensorUse spy = h.Begin("B.exe", false, 21); g.Poll(T0.AddSeconds(7)); g.Answer(asks[1], false); g.Poll(T0.AddSeconds(8)); g.Poll(T0.AddSeconds(9));
+            Check("gate: a refused program cannot listen in on someone else's call", !h.Muted && h.Frozen.Contains('B'));
+            h.Uses.Remove(call); g.Poll(T0.AddSeconds(20)); g.Poll(T0.AddSeconds(31)); g.Poll(T0.AddSeconds(32));
+            Check("gate: after the call the microphone is muted again", h.Muted && h.Frozen.Count == 0);
+            h.Uses.Remove(spy); h.Begin("A.exe", false, 40); g.Poll(T0.AddSeconds(40));
+            Check("gate: the next call asks again", asks.Count == 3);
+            g.Poll(T0.AddSeconds(101));
+            Check("gate: no answer means no", asks[2].State == AskState.Denied && h.Muted && h.Frozen.Count == 0);
+
+            SensorUse cam = h.Begin("C.exe", true, 50); g.Poll(T0.AddSeconds(200)); g.Answer(asks[3], false); g.Poll(T0.AddSeconds(201));
+            Check("gate: a refused camera is taken away before the program continues", h.Cut && h.Cuts == 1 && !h.Frozen.Contains('C'));
+            g.Poll(T0.AddSeconds(203));
+            Check("gate: the camera comes back for others", !h.Cut);
+            h.Uses.Remove(cam); g.Poll(T0.AddSeconds(204)); h.CutWorks = false; h.Begin("C.exe", true, 60); g.Poll(T0.AddSeconds(210));
+            Check("gate: a second try right after a refusal is refused quietly", asks.Count == 4);
+            Check("gate: if the camera cannot be taken away, the program stays frozen", h.Frozen.Contains('C'));
+            g.Stop();
+            Check("gate: turning it off leaves nothing frozen or muted", !h.Muted && !h.Cut && h.Frozen.Count == 0);
+        }
+
+        // The real registry watcher and real freezing, on a test key and our own process. Microphones are not touched.
+        private sealed class HalfHands : ISensorHands
+        {
+            public RealHands Real; public bool Muted;
+            public List<SensorUse> Active() { return Real.Active(); }
+            public List<int> Pids(string app) { return Real.Pids(app).Where(p => p != Process.GetCurrentProcess().Id).ToList(); }
+            public bool Freeze(int pid) { return Real.Freeze(pid); }
+            public void Resume(int pid) { Real.Resume(pid); }
+            public void CoverMicrophone(bool on) { Muted = on; }
+            public bool CutCamera() { return true; }
+            public void ReleaseCamera() { }
+        }
+
+        private static void GateForReal(string dir)
+        {
+            string key = @"Software\StraznikTest\" + Guid.NewGuid().ToString("N"), exe = Path.Combine(dir, "talker.exe"), beat = Path.Combine(dir, "talk.txt");
+            File.Copy(Process.GetCurrentProcess().MainModule.FileName, exe);
+            using (Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key + @"\microphone\NonPackaged")) { }
+            List<Microsoft.Win32.RegistryKey> hives = new List<Microsoft.Win32.RegistryKey> { Microsoft.Win32.Registry.CurrentUser };
+            HalfHands h = new HalfHands(); h.Real = new RealHands(hives, key, null);
+            SensorAsk got = null; ManualResetEvent asked = new ManualResetEvent(false);
+            SensorWatch w = new SensorWatch(hives, key, h, delegate(SensorAsk a) { if (a.State == AskState.Asking) { got = a; asked.Set(); } });
+            try
+            {
+                w.Start(); Thread.Sleep(300);
+                using (Process p = Decoy.Start(exe, key + @"\microphone", beat, "use"))
+                {
+                    bool ok = asked.WaitOne(8000); Thread.Sleep(300);
+                    int a = Decoy.Beat(beat); Thread.Sleep(500);
+                    Check("gate, real process: frozen as soon as Windows records the use", ok && got.Frozen && a == Decoy.Beat(beat) && h.Muted);
+                    t.Info("frozen after " + (ok ? got.ReactionMs : -1) + " ms");
+                    if (ok) w.Answer(got, true);
+                    Thread.Sleep(700);
+                    Check("gate, real process: continues after consent", Decoy.Beat(beat) > a && !h.Muted);
+                    Blocker.Kill(p.Id, exe); p.WaitForExit(3000);
+                }
+            }
+            finally { w.Dispose(); Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\StraznikTest", false); }
+        }
+
+        private static void Clip()
+        {
+            ClipGuard c = new ClipGuard(); string mine = "0x" + new string('a', 40), theirs = "0x" + new string('b', 40), iban = "PL61109010140000071219812874";
+            c.Swapped(mine, 1, T0);
+            Check("clipboard: a swapped wallet address is noticed", c.Swapped(theirs, 2, T0.AddSeconds(0.4)));
+            c.Swapped(mine, 1, T0);
+            Check("clipboard: copying two addresses yourself is normal", !c.Swapped(theirs, 1, T0.AddSeconds(1)) && !c.Swapped(mine, 3, T0.AddSeconds(60)));
+            c.Swapped(iban, 1, T0);
+            Check("clipboard: account numbers too, other text is ignored", c.Swapped("PL 27 1140 2004 0000 3002 0135 5387", 2, T0.AddSeconds(1)) && !c.Swapped("hello", 1, T0.AddSeconds(1)) && !c.Swapped(iban, 2, T0.AddSeconds(2)));
+        }
+
+        private static void Startup(string dir)
+        {
+            List<string> now = Autostart.Snapshot();
+            Check("autostart: entries found (" + now.Count + ")", now.Count > 10);
+            Check("autostart: the first run only remembers", Autostart.Added(now, false).Count == 0 && Autostart.Added(now, false).Count == 0);
+            now.Add("startup entry\tevil\tC:\\x.exe");
+            Check("autostart: a new entry is reported once", Autostart.Added(now, false).Count == 1 && Autostart.Added(now, false).Count == 0);
+            Check("autostart: the administrator's longer list is not all new", Autostart.Added(now.Concat(new string[] { "scheduled task\ta\tb" }).ToList(), true).Count == 0);
+        }
+
+        private static void Language()
+        {
+            Dictionary<string, string> pl;
+            try { L.Load("pl"); pl = new Dictionary<string, string>(L.All); } finally { L.Load("en"); }
+            System.Text.RegularExpressions.Regex hole = new System.Text.RegularExpressions.Regex(@"\{\d\}");
+            List<string> bad = pl.Where(x => !hole.Matches(x.Key).Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).OrderBy(v => v)
+                .SequenceEqual(hole.Matches(x.Value).Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).OrderBy(v => v))).Select(x => x.Key).ToList();
+            Check("language: Polish texts have the same placeholders (" + pl.Count + ") " + string.Join(" | ", bad.ToArray()), pl.Count > 100 && bad.Count == 0);
+        }
+
         private static void Sampling(string dir)
         {
             // Made-up numbers with correct check digits.
@@ -297,6 +504,16 @@ namespace Straznik
             fixed (byte* d = v6) ok &= GuardSession.ParseSend(58, d, v6.Length, out pid, out n, out ip) && ip == "2001:db8::1";
             fixed (byte* d = lo) ok &= !GuardSession.ParseSend(10, d, lo.Length, out pid, out n, out ip);
             Check("events: data sent over IPv4 and IPv6, local traffic ignored", ok);
+
+            byte[] tail = Join(new byte[] { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x20, 0, 0 }, Z(@"\Device\x\a.exe"));
+            byte[] s3 = Join(BitConverter.GetBytes(5), new byte[16], BitConverter.GetBytes(4), new byte[24], tail), s1 = Join(BitConverter.GetBytes(5), new byte[8], BitConverter.GetBytes(4), new byte[8], Z(@"\Device\x\a.exe"), new byte[8]);
+            int par; string img;
+            fixed (byte* d = s3) ok = GuardSession.ParseStart(3, d, s3.Length, out pid, out par, out img) && pid == 5 && par == 4 && img == @"\Device\x\a.exe";
+            fixed (byte* d = s1) ok &= GuardSession.ParseStart(1, d, s1.Length, out pid, out par, out img) && pid == 5 && par == 4 && img == @"\Device\x\a.exe";
+            Check("events: program start, old and new layout", ok);
+            byte[] dns = Join(Z("example.com"), new byte[16], Z("type:  5 a.example.net;::ffff:203.0.113.5;2001:db8::1;")); string host; List<string> ips;
+            fixed (byte* d = dns) ips = GuardSession.ParseDns(3008, d, dns.Length, out host);
+            Check("events: site names (" + string.Join(", ", ips.ToArray()) + ")", host == "example.com" && ips.SequenceEqual(new string[] { "203.0.113.5", "2001:db8::1" }));
         }
 
         private static void Reporting()
@@ -337,6 +554,10 @@ namespace Straznik
             Check("system: device names map to drive letters", Sys.Drives().Count > 0 && GuardSession.DosPath(Sys.Drives().First().Key + @"\a\b") == Sys.Drives().First().Value + @"\a\b");
             ProgramFacts me = Facts.OfFile(Sys.PathOf(self)), win = Facts.OfFile(Path.Combine(Sys.WindowsDir, "explorer.exe"));
             Check("system: this build is unsigned, Explorer is part of Windows", !me.Signed && win.Signed && win.Windows);
+            Check("system: Windows files are recognised by their catalog signature (" + win.Signature + ")", win.Signature.StartsWith("valid: Microsoft Windows"));
+            Check("system: esentutl is a copying tool", Facts.OfFile(Path.Combine(Environment.SystemDirectory, "esentutl.exe")).Tool);
+            Check("system: command line of this process", (Sys.CommandLine(self) ?? "").Contains("--selftest"));
+            t.Info("microphones: " + MicCover.Count() + ", camera devices: " + Devices.Cameras().Count + ", microphone devices: " + Devices.Microphones().Count);
             Firewall.Blocked();
             Check("system: firewall rules can be read", true);
         }
@@ -359,7 +580,14 @@ namespace Straznik
                 Store.Dir = Path.Combine(dir, "data");
                 Guard(t, dir, fake, "read");
                 Guard(t, dir, fake, "copy");
+                Guard(t, dir, fake, "tool");
+                Relay(t, dir, fake);
+                Ransomware(t, dir);
+                Health(t, dir, fake);
+                FakeWindows(t);
                 LiveView(t);
+                KeepBlocked(t, dir);
+                Installing(t);
             }
             catch (Exception ex) { t.Check("exception: " + ex, false); }
             finally
@@ -404,6 +632,114 @@ namespace Straznik
                 if (p != null) { Blocker.Kill(p.Id, exe); p.WaitForExit(3000); p.Dispose(); }
                 Firewall.UnblockExe(exe);
             }
+        }
+
+        private static GuardSession Watch(string name, string dir, List<Incident> got)
+        {
+            return new GuardSession(name, delegate { return false; }, delegate(Incident i)
+            {
+                if (i.Risk != Risk.Block || !i.Program.Path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) return;       // only our own decoys
+                Blocker.Block(i); lock (got) got.Add(i);
+            });
+        }
+
+        private static bool Wait(Func<bool> f, int ms) { for (int i = 0; i < ms / 50; i++) { if (f()) return true; Thread.Sleep(50); } return f(); }
+
+        private static void Finish(string exe, params Process[] ps)
+        {
+            foreach (Process p in ps) if (p != null) { Blocker.Kill(p.Id, p.StartInfo.FileName); p.WaitForExit(3000); p.Dispose(); }
+            Firewall.UnblockExe(exe);
+        }
+
+        // One program copies the passwords and exits, another one picks the copy up and sends it.
+        private static void Relay(Checks t, string dir, string fake)
+        {
+            string one = Path.Combine(dir, "thief.exe"), two = Path.Combine(dir, "sender.exe"), beat = Path.Combine(dir, "relay.txt"), self = Process.GetCurrentProcess().MainModule.FileName;
+            File.Copy(self, one); File.Copy(self, two);
+            List<Incident> got = new List<Incident>(); Process a = null, b = null;
+            using (GuardSession g = Watch("StraznikTest", dir, got))
+                try
+                {
+                    g.Start(); Thread.Sleep(800);
+                    a = Decoy.Start(one, fake, beat, "thief"); a.WaitForExit(5000); Thread.Sleep(500);
+                    b = Decoy.Start(two, beat + ".copy", Path.Combine(dir, "relay2.txt"), "read");
+                    t.Check("relay: the program that picks up the stolen copy is frozen", Wait(delegate { lock (got) return got.Any(i => i.Program.Path == two && i.Frozen); }, 8000));
+                }
+                finally { Finish(one, a); Finish(two, b); }
+        }
+
+        private static void Ransomware(Checks t, string dir)
+        {
+            string docs = Path.Combine(dir, "Documents"), exe = Path.Combine(dir, "locker.exe");
+            Directory.CreateDirectory(docs); File.Copy(Process.GetCurrentProcess().MainModule.FileName, exe);
+            for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(docs, "note" + i.ToString("000") + ".txt"), "made-up text " + new string('x', 6000));
+            List<Incident> got = new List<Incident>(); Process p = null;
+            using (GuardSession g = Watch("StraznikTest", dir, got))
+                try
+                {
+                    g.Start(); Thread.Sleep(800);
+                    p = Decoy.Start(exe, docs, Path.Combine(dir, "locker.txt"), "ransom");
+                    bool ok = Wait(delegate { lock (got) return got.Any(i => i.Frozen && i.Broken >= 3); }, 12000);
+                    Thread.Sleep(300); int hit = Directory.GetFiles(docs, "*.locked").Length; Thread.Sleep(600);
+                    t.Check("ransomware: stopped while encrypting", ok && hit < 300 && hit == Directory.GetFiles(docs, "*.locked").Length);
+                    t.Info("files lost before it was stopped: " + hit + " of 300");
+                }
+                finally { Finish(exe, p); }
+        }
+
+        // Someone with administrator rights stops the event session behind Straznik's back.
+        private static void Health(Checks t, string dir, string fake)
+        {
+            string exe = Path.Combine(dir, "late.exe"); File.Copy(Process.GetCurrentProcess().MainModule.FileName, exe);
+            List<Incident> got = new List<Incident>(); Process p = null; int told = 0;
+            using (GuardSession g = Watch("StraznikTest", dir, got))
+                try
+                {
+                    g.Trouble = delegate { told++; };
+                    g.Start(); Thread.Sleep(800);
+                    ProcessStartInfo si = new ProcessStartInfo("logman.exe", "stop StraznikTest -ets"); si.UseShellExecute = false; si.CreateNoWindow = true;
+                    using (Process l = Process.Start(si)) l.WaitForExit(10000);
+                    t.Check("health: a stopped session is noticed and restarted", Wait(delegate { return g.Restarts == 1 && told == 1; }, 15000));
+                    Thread.Sleep(800);
+                    p = Decoy.Start(exe, fake, Path.Combine(dir, "late.txt"), "read");
+                    t.Check("health: protection works after the restart", Wait(delegate { lock (got) return got.Any(i => i.Frozen); }, 8000));
+                }
+                finally { Finish(exe, p); }
+        }
+
+        private static void FakeWindows(Checks t)
+        {
+            string f = Path.Combine(Sys.WindowsDir, "Temp", "straznik-test-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(Process.GetCurrentProcess().MainModule.FileName, f);
+            try { ProgramFacts p = Facts.OfFile(f); t.Check("fake Windows component: a program in C:\\Windows\\Temp gets no special treatment", !p.Windows && !p.SafePlace && p.RiskyPlace); }
+            finally { File.Delete(f); }
+        }
+
+        private static void KeepBlocked(Checks t, string dir)
+        {
+            string v1 = Path.Combine(dir, "app-1.0.0"), v2 = Path.Combine(dir, "app-1.1.0");
+            foreach (string v in new string[] { v1, v2 }) { Directory.CreateDirectory(v); File.WriteAllText(Path.Combine(v, "app.exe"), "x"); }
+            string key = Sys.KeyFor(v1, Path.Combine(v1, "app.exe"));
+            Firewall.Block(v1); Firewall.Keep(key, v1);
+            AppEntry a = new AppEntry(); a.Name = "app"; a.Root = v2; a.Key = Sys.KeyFor(v2, Path.Combine(v2, "app.exe"));
+            List<string> r = Firewall.Renew(new List<AppEntry> { a });
+            t.Check("block: renewed after the app moved to a new version folder", r.Count == 1 && Firewall.Blocked().Contains(Path.Combine(v2, "app.exe"), StringComparer.OrdinalIgnoreCase));
+            Firewall.Unblock(v1); Firewall.Unblock(v2);
+            t.Check("block: not renewed after it was removed", Firewall.Renew(new List<AppEntry> { a }).Count == 0);
+        }
+
+        // Only on a computer where Straznik is not installed.
+        private static void Installing(Checks t)
+        {
+            if (Setup.Installed) { t.Info("installation not tested: Straznik is already installed here"); return; }
+            Setup.Install();
+            bool file = Setup.Installed, task = Setup.HasTask(), ran = Setup.StartTask();
+            bool up = Wait(delegate { return Process.GetProcessesByName("Straznik").Any(p => Setup.Exe.Equals(Sys.PathOf(p.Id), StringComparison.OrdinalIgnoreCase)); }, 10000);
+            t.Check("install: files in Program Files and a logon task", file && task);
+            t.Info("the task started the installed copy: " + (ran && up));
+            if (up) { Thread.Sleep(5000); t.Info("decoy files placed: " + Decoys.Paths().Count(File.Exists) + " of " + Decoys.Paths().Count); }
+            Setup.Remove();
+            t.Check("uninstall: nothing is left behind", !Directory.Exists(Setup.Folder) && !Setup.HasTask() && !Decoys.Paths().Any(File.Exists));
         }
 
         private static void LiveView(Checks t)

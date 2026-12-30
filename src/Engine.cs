@@ -1,0 +1,650 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Threading;
+
+namespace Straznik
+{
+    // Rates how a program behaves: which sensitive files it reads, what it changes and how much it sends afterwards.
+    // Knows nothing about Windows or ETW, so all of it can be covered by tests.
+    public sealed class GuardEngine
+    {
+        public const int WarnAt = 50, BlockAt = 80, MassFiles = 40, MinBroken = 3;
+        private static readonly TimeSpan MassWindow = TimeSpan.FromSeconds(60), CaseLife = TimeSpan.FromMinutes(10), WarnQuiet = TimeSpan.FromMinutes(30);
+
+        private sealed class Case
+        {
+            public ProgramFacts P;
+            public DateTime Last, LastEval;
+            public Dictionary<Kind, string> Secrets = new Dictionary<Kind, string>();       // kind -> sentence for the report
+            public Kind StolenKind; public string StolenLabel;                               // what a copy made by this program would contain
+            public List<string> SecretFiles = new List<string>();
+            public Dictionary<string, DateTime> Docs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, DateTime> Changed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, int> Tested = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            public HashSet<string> Broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public long DocBytes, Sent;
+            public bool Mass, MassChange, Dirty;
+            public HashSet<string> Ips = new HashSet<string>(), Sampled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, List<string>> Found = new Dictionary<string, List<string>>();
+            public Risk Told = Risk.None;
+        }
+
+        private sealed class Taint { public int Pid; public string From, Label; public Kind Kind; public DateTime At; }
+
+        private readonly Dictionary<int, Case> cases = new Dictionary<int, Case>();
+        private readonly Dictionary<string, Taint> taints = new Dictionary<string, Taint>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> warned = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, bool> once = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private readonly Func<int, ProgramFacts> facts;
+        private readonly Func<ProgramFacts, bool> trusted;
+        private readonly Func<string, long> sizeOf;
+        private readonly Func<string, List<string>> sample;
+        private readonly Action<Incident> report;
+        private bool anySecrets;
+
+        public Func<int, int> Parent = delegate { return 0; };
+        public Func<string, bool> IsBroken = delegate { return false; };
+
+        public GuardEngine(Func<int, ProgramFacts> facts, Func<ProgramFacts, bool> trusted, Func<string, long> sizeOf, Func<string, List<string>> sample, Action<Incident> report)
+        {
+            this.facts = facts; this.trusted = trusted; this.sizeOf = sizeOf; this.sample = sample; this.report = report;
+        }
+
+        // The user let this one process continue without trusting the program for good.
+        public void AllowOnce(int pid, string path) { once[pid + "|" + path] = true; }
+
+        private bool Ignored(int pid, ProgramFacts p) { return once.ContainsKey(pid + "|" + p.Path) || trusted(p); }
+
+        // The program a script or a copying tool works for: the nearest ancestor that is neither, and not Windows itself.
+        private int Origin(int pid)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                pid = Parent(pid);
+                if (pid <= 4) return 0;
+                ProgramFacts p = facts(pid);
+                if (p == null) return 0;
+                if (p.Tool || p.Script) continue;
+                return p.Windows ? 0 : pid;
+            }
+            return 0;
+        }
+
+        private Case CaseOf(int pid, ProgramFacts p, DateTime now)
+        {
+            Case c;
+            if (!cases.TryGetValue(pid, out c) || !c.P.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase)) { c = new Case(); c.P = p; cases[pid] = c; }
+            c.Last = now;
+            return c;
+        }
+
+        public void Read(int pid, string path, Sensitive s, DateTime now)
+        {
+            ProgramFacts p = facts(pid);
+            if (p == null) return;
+            if (s.Kind != Kind.Document && (p.Tool || p.Script))
+            {
+                int o = Origin(pid);
+                if (o != 0) Note(o, facts(o), path, s, now);
+            }
+            if (s.Kind == Kind.Document && p.Tool) return;      // copying your own documents is what these tools are for
+            Note(pid, p, path, s, now);
+        }
+
+        private void Note(int pid, ProgramFacts p, string path, Sensitive s, DateTime now)
+        {
+            if (p == null || (p.Windows && !p.Script && !p.Tool)) return;
+            // The name "chrome.exe" is not enough: the program must be signed or live where only an administrator can write.
+            if (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) && (p.Signed || p.SafePlace)) return;
+            if (s.Kind == Kind.Document && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
+            if (s.Kind == Kind.Decoy && p.Microsoft && !p.Script && !p.Tool) return;    // Defender and search look at every file
+            if (Ignored(pid, p)) return;
+
+            Case c = CaseOf(pid, p, now);
+            if (s.Kind == Kind.Document)
+            {
+                if (!c.Docs.ContainsKey(path)) c.DocBytes += Math.Max(0, sizeOf(path));
+                c.Docs[path] = now;
+                if (!c.Mass && c.Docs.Count >= MassFiles && c.Docs.Values.Count(t => now - t <= MassWindow) >= MassFiles) { c.Mass = true; Evaluate(pid, c, now); }
+                else c.Dirty = true;
+                return;
+            }
+            bool fresh = !c.Secrets.ContainsKey(s.Kind);
+            if (fresh)
+            {
+                c.Secrets[s.Kind] = s.Kind == Kind.Decoy ? L.T("Opened a decoy file made by Straznik. Ordinary programs have no reason to touch it.")
+                    : s.Kind == Kind.Remote ? L.F("Started {0} under remote control, which gives access to the passwords and logins saved in it.", s.Label)
+                    : L.F("Reads data that belongs to other programs: {0}. This program should not need it.", L.T(s.Label));
+                if (s.Kind != Kind.Decoy && s.Kind != Kind.Remote && c.StolenLabel == null) { c.StolenKind = s.Kind; c.StolenLabel = L.T(s.Label); }
+                anySecrets = true;
+            }
+            if (!c.SecretFiles.Contains(path) && c.SecretFiles.Count < 200) c.SecretFiles.Add(path);
+            if (fresh) Evaluate(pid, c, now);      // right away, before the program manages to send anything
+        }
+
+        // Only data sent AFTER a sensitive file was read counts. Data sent by a child process counts for its parent.
+        public void Send(int pid, int bytes, string ip, DateTime now)
+        {
+            Case c;
+            if (!cases.TryGetValue(pid, out c))
+            {
+                if (!anySecrets) return;
+                pid = Parent(pid);
+                if (pid <= 4 || !cases.TryGetValue(pid, out c) || c.StolenLabel == null) return;
+            }
+            c.Sent += bytes; c.Last = now; c.Dirty = true;
+            if (c.Ips.Count < 30) c.Ips.Add(ip);
+            if ((now - c.LastEval).TotalMilliseconds >= 100) Evaluate(pid, c, now);
+        }
+
+        // A document was overwritten, renamed or deleted.
+        public void Change(int pid, string path, DateTime now)
+        {
+            ProgramFacts p = facts(pid);
+            if (p == null || (p.Windows && !p.Script)) return;
+            if (p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
+            if (Ignored(pid, p)) return;
+            Case c = CaseOf(pid, p, now);
+            c.Changed[path] = now; c.Dirty = true;
+            if (!c.MassChange && c.Changed.Count >= MassFiles && c.Changed.Values.Count(t => now - t <= MassWindow) >= MassFiles) c.MassChange = true;
+        }
+
+        // A program that read someone's secrets wrote a file: whoever reads that file gets the secrets too.
+        public void Wrote(int pid, string path, DateTime now)
+        {
+            Case c;
+            if (!cases.TryGetValue(pid, out c) || c.StolenLabel == null) return;
+            Taint t = new Taint(); t.Pid = pid; t.From = c.P.File; t.Kind = c.StolenKind; t.Label = c.StolenLabel; t.At = now;
+            taints[path] = t;
+        }
+
+        public void ReadCopy(int pid, string path, DateTime now)
+        {
+            Taint t;
+            if (!taints.TryGetValue(path, out t) || t.Pid == pid) return;
+            ProgramFacts p = facts(pid);
+            if (p == null || (p.Microsoft && !p.Script && !p.Tool)) return;
+            Read(pid, path, new Sensitive(t.Kind, L.F("{0} (from a copy made by {1})", t.Label, t.From)), now);
+        }
+
+        public void Tick(DateTime now)
+        {
+            bool any = false;
+            foreach (KeyValuePair<int, Case> kv in cases.ToArray())
+            {
+                if (now - kv.Value.Last > CaseLife) { cases.Remove(kv.Key); continue; }
+                if (kv.Value.Dirty) Evaluate(kv.Key, kv.Value, now);
+                if (kv.Value.Secrets.Count > 0) any = true;
+            }
+            anySecrets = any;
+            if (taints.Count > 0) foreach (string k in taints.Where(x => now - x.Value.At > CaseLife).Select(x => x.Key).ToArray()) taints.Remove(k);
+        }
+
+        private void CheckDamage(Case c)
+        {
+            if (c.Changed.Count < MinBroken || c.Broken.Count >= 10) return;
+            int left = 12;
+            foreach (string f in c.Changed.Keys.ToArray())
+            {
+                int n; c.Tested.TryGetValue(f, out n);
+                if (n >= 4 || c.Broken.Contains(f)) continue;
+                if (left-- == 0) { c.Dirty = true; break; }
+                c.Tested[f] = n + 1;
+                if (IsBroken(f)) c.Broken.Add(f); else if (n < 3) c.Dirty = true;     // the file may still be half written: look again
+            }
+        }
+
+        private void Evaluate(int pid, Case c, DateTime now)
+        {
+            c.LastEval = now; c.Dirty = false;
+            CheckDamage(c);
+            List<Reason> r = new List<Reason>();
+            bool sending = c.Sent >= 1024, broken = c.Broken.Count >= MinBroken;
+
+            bool first = true;
+            foreach (KeyValuePair<Kind, string> k in c.Secrets.OrderByDescending(x => Weight(x.Key))) { r.Add(new Reason(k.Value, first ? Weight(k.Key) : 20)); first = false; }
+            if (c.Secrets.Count > 0 && sending) r.Add(new Reason(L.F("After reading it, sent {0} over the network.", Size(c.Sent)), 20));
+
+            if (broken) r.Add(new Reason(L.F("Turned {0} of your documents into unreadable, encrypted data, as ransomware does.", c.Broken.Count), 60));
+            if (c.MassChange) r.Add(new Reason(L.F("Changed at least {0} of your documents or photos within a minute.", MassFiles), 30));
+
+            if (c.Docs.Count > 0)
+            {
+                if (c.Mass) r.Add(new Reason(L.F("Read at least {0} of your documents or photos within a minute.", MassFiles), 30));
+                if (sending && c.Secrets.Count == 0 && c.Sent >= Math.Min(5L * 1024 * 1024, c.DocBytes / 2))
+                    r.Add(new Reason(L.F("After reading documents ({0}) sent {1}, enough to contain them.", Size(c.DocBytes), Size(c.Sent)), 25));
+                if (sending && (c.Mass || !c.P.Signed || c.P.RiskyPlace))
+                    foreach (string d in c.Docs.Keys.ToArray())
+                    {
+                        if (c.Sampled.Count >= 20) break;
+                        if (!c.Sampled.Add(d)) continue;
+                        List<string> f = sample(d);
+                        if (f.Count > 0) c.Found[d] = f;
+                    }
+                if (c.Found.Count > 0) r.Add(new Reason(L.F("A sample of the files it read contains sensitive data ({0}).", string.Join(", ", c.Found.Values.SelectMany(x => x).Select(x => x.Split(':')[0]).Distinct().ToArray())), 30));
+            }
+            if (r.Count == 0) return;
+
+            if (!c.P.Signed) r.Add(new Reason(L.T("The program has no valid digital signature, so its author is unknown."), 20));
+            else if (!c.P.Script && !c.P.Tool) r.Add(new Reason(L.F("The program is digitally signed ({0}).", c.P.Signature), -10));
+            else if (c.Secrets.Count > 0 || broken || sending)
+                r.Add(new Reason(c.P.Script ? L.T("It is a script interpreter, so its signature says nothing about the script it is running.") : L.T("It is a Windows copying tool, so it does what another program told it to do."), 20));
+            if (c.P.RiskyPlace) r.Add(new Reason(L.T("Runs from a folder that malware likes: a temporary one, Downloads, or an unprotected folder inside Windows."), 15));
+
+            int score = r.Sum(x => x.Points);
+            Risk risk = score >= BlockAt ? Risk.Block : score >= WarnAt ? Risk.Warning : Risk.None;
+            // Reading documents alone is not enough to freeze a signed program: uploading them is often its job.
+            if (risk == Risk.Block && c.Secrets.Count == 0 && !broken && c.P.Signed && !c.P.RiskyPlace) risk = Risk.Warning;
+            if (risk <= c.Told) return;
+            c.Told = risk;
+            DateTime w;
+            if (risk == Risk.Warning)
+            {
+                if (warned.TryGetValue(c.P.Path, out w) && now - w < WarnQuiet) return;
+                warned[c.P.Path] = now;
+            }
+
+            Incident i = new Incident();
+            i.When = now; i.Pid = pid; i.Program = c.P; i.Risk = risk; i.Score = score; i.Reasons = r; i.Sent = c.Sent; i.Broken = broken ? c.Broken.Count : 0;
+            i.Files.AddRange(c.SecretFiles); i.Files.AddRange(c.Docs.Keys.Take(100));
+            i.Changed.AddRange(c.Broken); i.Changed.AddRange(c.Changed.Keys.Where(x => !c.Broken.Contains(x)).Take(100));
+            foreach (KeyValuePair<string, List<string>> f in c.Found) i.Samples.Add(f.Key + ": " + string.Join(", ", f.Value.ToArray()));
+            i.Addresses.AddRange(c.Ips);
+            foreach (Kind k in c.Secrets.Keys) i.Kinds.Add(k == Kind.Remote ? Kind.Browser : k);
+            if (c.Docs.Count > 0 && (c.Mass || c.Found.Count > 0)) i.Kinds.Add(Kind.Document);
+            report(i);
+        }
+
+        private static int Weight(Kind k)
+        {
+            return k == Kind.Decoy ? 70 : k == Kind.Browser || k == Kind.Wallet || k == Kind.Remote ? 60 : k == Kind.Messenger ? 50 : 45;
+        }
+
+        public static string Size(long b)
+        {
+            return b >= 1048576 ? (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB" : b >= 1024 ? b / 1024 + " KB" : b + " B";
+        }
+    }
+
+    // Tells whether a document was turned into encrypted data: its usual beginning is gone and the rest looks random.
+    public static class Damage
+    {
+        public static bool IsBroken(string path)
+        {
+            try
+            {
+                string f = path;
+                if (!File.Exists(f))
+                {
+                    string dir = Path.GetDirectoryName(path);           // renamed by adding an extension: report.docx -> report.docx.locked
+                    f = Directory.Exists(dir) ? Directory.GetFiles(dir, Path.GetFileName(path) + ".*").FirstOrDefault() : null;
+                    if (f == null) return false;
+                }
+                byte[] b = new byte[65536]; int n = 0, r;
+                using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
+                return !StartsRight(Path.GetExtension(path).ToLowerInvariant(), b) && IsRandom(b, n);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+        }
+
+        private static bool StartsRight(string ext, byte[] b)
+        {
+            switch (ext)
+            {
+                case ".docx": case ".xlsx": case ".pptx": case ".odt": case ".ods": return b[0] == 'P' && b[1] == 'K' || b[0] == 0xD0 && b[1] == 0xCF;   // the second form has a password set in Office
+                case ".doc": case ".xls": case ".ppt": return b[0] == 0xD0 && b[1] == 0xCF;
+                case ".pdf": return b[0] == '%' && b[1] == 'P';
+                case ".jpg": case ".jpeg": return b[0] == 0xFF && b[1] == 0xD8;
+                case ".png": return b[0] == 0x89 && b[1] == 'P';
+                case ".heic": return b[4] == 'f' && b[5] == 't';
+            }
+            return false;       // plain text has no fixed beginning, the randomness test is enough
+        }
+
+        public static bool IsRandom(byte[] b, int n)
+        {
+            if (n < 2048) return false;
+            long[] h = new long[256];
+            for (int i = 0; i < n; i++) h[b[i]]++;
+            double exp = n / 256.0, chi = 0;
+            for (int i = 0; i < 256; i++) { double d = h[i] - exp; chi += d * d / exp; }
+            return chi < 400;
+        }
+    }
+
+    // Connects Windows events to the rating engine.
+    public sealed unsafe class GuardSession : IDisposable
+    {
+        public static readonly Guid FileProvider = new Guid("edd08927-9cc4-4e65-b970-c2560fb5c289");
+        public static readonly Guid NetProvider = new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
+        public static readonly Guid ProcessProvider = new Guid("22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716");
+        public static readonly Guid DnsProvider = new Guid("1c95126e-7eea-49a9-a3fe-a378b03ddb4d");
+
+        private enum What { Read, Send, Change, Wrote, Copy, Browser }
+        private struct Item { public What W; public int Pid, N; public string Text; public Sensitive S; }
+        private sealed class Open { public string Path; public Sensitive S; public bool Out, Copy; public HashSet<int> Readers = new HashSet<int>(), Writers = new HashSet<int>(); }
+        private sealed class Proc { public int Parent; public string Path; }
+
+        private readonly string name;
+        private EtwSession etw;
+        private readonly BlockingCollection<Item> queue = new BlockingCollection<Item>(200000);
+        private readonly Dictionary<long, Open> open = new Dictionary<long, Open>();
+        private readonly Dictionary<int, bool> hotPids = new Dictionary<int, bool>();                  // processes that opened someone's secrets
+        private readonly HashSet<string> hotFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // files those processes wrote
+        private readonly ConcurrentDictionary<int, Proc> procs = new ConcurrentDictionary<int, Proc>();
+        private readonly ConcurrentDictionary<string, string> names = new ConcurrentDictionary<string, string>();
+        private readonly int self = System.Diagnostics.Process.GetCurrentProcess().Id;
+        private readonly string selfPath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+        private readonly GuardEngine engine;
+        private Thread worker;
+        private volatile bool ended;
+        public long Events, Dropped;
+        public int Restarts;
+        public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
+
+        public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
+        {
+            this.name = name;
+            engine = new GuardEngine(FactsOf, trusted, delegate(string p) { try { return new FileInfo(DosPath(p)).Length; } catch (Exception) { return 0; } },
+                delegate(string p) { return Sampler.CheckFile(DosPath(p)); }, delegate(Incident i)
+                {
+                    for (int k = 0; k < i.Addresses.Count; k++) { string n; if (names.TryGetValue(i.Addresses[k], out n)) i.Addresses[k] = n + " (" + i.Addresses[k] + ")"; }
+                    report(i);
+                });
+            engine.Parent = ParentOf;
+            engine.IsBroken = delegate(string p) { return Damage.IsBroken(DosPath(p)); };
+        }
+
+        // Short-lived programs may be gone before they are rated, so their paths are remembered from the start event.
+        private ProgramFacts FactsOf(int pid)
+        {
+            Proc q; string path = Sys.PathOf(pid) ?? (procs.TryGetValue(pid, out q) ? q.Path : null);
+            return path == null ? null : Facts.OfFile(path);
+        }
+
+        private int ParentOf(int pid)
+        {
+            Proc q; int p = procs.TryGetValue(pid, out q) ? q.Parent : Sys.ParentOf(pid);
+            return p == self ? 0 : p;
+        }
+
+        public void AllowOnce(int pid, string path) { engine.AllowOnce(pid, path); }
+
+        private void Connect()
+        {
+            ended = false;
+            etw = new EtwSession(name, new EtwProvider[] { new EtwProvider(FileProvider, 0xF80), new EtwProvider(NetProvider, 0x30), new EtwProvider(ProcessProvider, 0x10), new EtwProvider(DnsProvider, 0) }, OnEvent);
+            etw.Ended = delegate { ended = true; };
+            etw.Start();
+        }
+
+        public void Start()
+        {
+            Connect();
+            worker = new Thread(Work); worker.IsBackground = true; worker.Priority = ThreadPriority.AboveNormal;
+            worker.Start();
+        }
+
+        public void Dispose()
+        {
+            if (!queue.IsAddingCompleted) queue.CompleteAdding();
+            if (worker != null) worker.Join(3000);
+            if (etw != null) etw.Dispose();
+        }
+
+        private void Work()
+        {
+            DateTime tick = DateTime.Now, beat = DateTime.Now; long seen = -1;
+            while (!queue.IsCompleted)
+            {
+                Item i;
+                bool got = queue.TryTake(out i, 200);
+                DateTime now = DateTime.Now;
+                try
+                {
+                    if (got) Handle(i, now);
+                    if ((now - tick).TotalMilliseconds >= 200) { tick = now; engine.Tick(now); }
+                }
+                catch (Exception) { }    // one odd file must not turn protection off
+                if (queue.IsAddingCompleted) continue;
+                if (ended) { Restart(); seen = -1; beat = now; }
+                else if ((now - beat).TotalSeconds >= 5)
+                {
+                    // Opening any file must produce an event. If none arrived since the last beat, Windows stopped reporting.
+                    beat = now;
+                    if (seen == Events) { Restart(); seen = -1; }
+                    else { seen = Events; try { using (File.Open(selfPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { } } catch (IOException) { } }
+                }
+            }
+        }
+
+        private void Restart()
+        {
+            try { etw.Dispose(); open.Clear(); Connect(); Restarts++; Tell(L.T("Protection had stopped receiving events and was restarted.")); }
+            catch (System.ComponentModel.Win32Exception ex) { ended = true; Tell(L.F("PROTECTION IS NOT WORKING: {0}", ex.Message)); Thread.Sleep(2000); }
+        }
+
+        private void Tell(string s) { Action<string> t = Trouble; if (t != null) t(s); }
+
+        private void Handle(Item i, DateTime now)
+        {
+            switch (i.W)
+            {
+                case What.Read: engine.Read(i.Pid, i.Text, i.S, now); break;
+                case What.Send: engine.Send(i.Pid, i.N, i.Text, now); break;
+                case What.Change: engine.Change(i.Pid, i.Text, now); break;
+                case What.Wrote: engine.Wrote(i.Pid, i.Text, now); break;
+                case What.Copy: engine.ReadCopy(i.Pid, i.Text, now); break;
+                case What.Browser:
+                    ProgramFacts parent = FactsOf(i.N);
+                    if (parent != null && !parent.File.Equals(Path.GetFileName(i.Text), StringComparison.OrdinalIgnoreCase) && RemoteControl(Sys.CommandLine(i.Pid)))
+                        engine.Read(i.N, i.Text, new Sensitive(Kind.Remote, Path.GetFileName(i.Text)), now);
+                    break;
+            }
+        }
+
+        // Test tools drive a browser with a separate, empty profile. Without one they would get your real logins.
+        public static bool RemoteControl(string cmd)
+        {
+            if (cmd == null || cmd.IndexOf("--remote-debugging-", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            int i = cmd.IndexOf("--user-data-dir", StringComparison.OrdinalIgnoreCase);
+            return i < 0 || cmd.IndexOf("\\User Data", i, StringComparison.OrdinalIgnoreCase) > 0;
+        }
+
+        private void Put(What w, int pid, int n, string text, Sensitive s)
+        {
+            Item i = new Item(); i.W = w; i.Pid = pid; i.N = n; i.Text = text; i.S = s;
+            if (!queue.IsAddingCompleted && !queue.TryAdd(i)) Dropped++;
+        }
+
+        private void OnEvent(Guid provider, int id, int version, int pid, byte* d, int len)
+        {
+            Events++;
+            if (provider == FileProvider) OnFile(id, version, pid, d, len);
+            else if (provider == NetProvider)
+            {
+                int n; string ip;
+                if (ParseSend(id, d, len, out pid, out n, out ip) && pid != self) Put(What.Send, pid, n, ip, null);
+            }
+            else if (provider == ProcessProvider)
+            {
+                Proc p = new Proc(); int child;
+                if (id != 1 || !ParseStart(version, d, len, out child, out p.Parent, out p.Path)) return;
+                p.Path = DosPath(p.Path);
+                if (procs.Count > 50000) procs.Clear();
+                procs[child] = p; hotPids.Remove(child);
+                if (p.Parent != self && FileRules.Browsers.Contains(Path.GetFileName(p.Path), StringComparer.OrdinalIgnoreCase)) Put(What.Browser, child, p.Parent, p.Path, null);
+            }
+            else if (provider == DnsProvider && (id == 3008 || id == 3020))
+            {
+                string host; List<string> ips = ParseDns(id, d, len, out host);
+                if (names.Count > 20000) names.Clear();
+                foreach (string ip in ips) names[ip] = host;
+            }
+        }
+
+        private void OnFile(int id, int version, int pid, byte* d, int len)
+        {
+            long obj; string path; Open f;
+            if (id == 12)
+            {
+                if (!ParseCreate(version, d, len, out obj, out path)) return;
+                open.Remove(obj);
+                if (pid == self || pid <= 4) return;
+                Sensitive s = FileRules.Classify(path);
+                if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; }
+                bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid), copy = hotFiles.Count > 0 && hotFiles.Contains(path);
+                if (s == null && !isOut && !copy) return;
+                f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy;
+                if (open.Count > 100000) open.Clear();
+                open[obj] = f;
+                return;
+            }
+            if (pid == self || pid <= 4) return;
+            if (id == 15 || id == 16)
+            {
+                if (!ParseRead(version, d, len, out obj) || !open.TryGetValue(obj, out f)) return;
+                if (id == 15)
+                {
+                    if (!f.Readers.Add(pid)) return;
+                    if (f.S != null) Put(What.Read, pid, 0, f.Path, f.S);
+                    if (f.Copy) Put(What.Copy, pid, 0, f.Path, null);
+                }
+                else
+                {
+                    if (!f.Writers.Add(pid)) return;
+                    if (f.S != null && f.S.Kind == Kind.Decoy) Put(What.Read, pid, 0, f.Path, f.S);
+                    if (f.S != null && (f.S.Kind == Kind.Document || f.S.Kind == Kind.Decoy)) Put(What.Change, pid, 0, f.Path, null);
+                    if (f.Out) Tainted(pid, f.Path);
+                }
+            }
+            else if (id == 26 || id == 27)
+            {
+                if (!ParsePath(version, d, len, out obj, out path)) return;
+                open.TryGetValue(obj, out f);
+                Sensitive s = f != null && f.S != null ? f.S : FileRules.Classify(path);
+                if (s != null && s.Kind == Kind.Decoy) Put(What.Read, pid, 0, f != null ? f.Path : path, s);
+                if (s != null && (s.Kind == Kind.Document || s.Kind == Kind.Decoy)) Put(What.Change, pid, 0, f != null ? f.Path : path, null);
+                if (id == 27 && f != null && f.Out) Tainted(pid, NtPath(path));
+            }
+        }
+
+        private void Tainted(int pid, string path)
+        {
+            if (hotFiles.Count > 5000) hotFiles.Clear();
+            hotFiles.Add(path);
+            Put(What.Wrote, pid, 0, path, null);
+        }
+
+        private static bool Owner(int pid, Sensitive s)
+        {
+            string p = Sys.PathOf(pid);
+            return p != null && s.Owners.Contains(Path.GetFileName(p), StringComparer.OrdinalIgnoreCase);
+        }
+
+        // ---- event layouts (x64) ----
+        private static string Text(byte* p, byte* end)
+        {
+            int n = 0, max = (int)((end - p) / 2);
+            char* c = (char*)p;
+            while (n < max && c[n] != '\0') n++;
+            return n <= 0 ? null : new string(c, 0, n);
+        }
+
+        public static bool ParseCreate(int version, byte* d, int len, out long obj, out string path)
+        {
+            obj = 0; path = null;
+            int name = version == 0 ? 36 : 32;
+            if (d == null || version > 1 || len < name + 2) return false;
+            obj = *(long*)(d + (version == 0 ? 16 : 8));
+            path = Text(d + name, d + len);
+            return path != null;
+        }
+
+        public static bool ParseRead(int version, byte* d, int len, out long obj)      // also writes, the layout is the same
+        {
+            obj = 0;
+            if (d == null || version > 1 || len < 40) return false;
+            obj = *(long*)(d + (version == 0 ? 24 : 16));
+            return true;
+        }
+
+        public static bool ParsePath(int version, byte* d, int len, out long obj, out string path)
+        {
+            obj = 0; path = null;
+            int name = version == 0 ? 44 : 40;
+            if (d == null || version > 1 || len < name + 2) return false;
+            obj = *(long*)(d + (version == 0 ? 16 : 8));
+            path = Text(d + name, d + len);
+            return path != null;
+        }
+
+        public static bool ParseStart(int version, byte* d, int len, out int pid, out int parent, out string image)
+        {
+            pid = 0; parent = 0; image = null;
+            if (d == null || version > 4 || len < 52) return false;
+            pid = *(int*)d;
+            int name;
+            if (version < 3) { parent = *(int*)(d + 12); name = version == 0 ? 20 : 24; }
+            else { parent = *(int*)(d + 20); name = 48 + 8 + 4 * d[49]; }              // a variable-length security identifier comes before the name
+            if (name + 2 > len) return false;
+            image = Text(d + name, d + len);
+            return image != null;
+        }
+
+        public static List<string> ParseDns(int id, byte* d, int len, out string host)
+        {
+            List<string> r = new List<string>(); host = null;
+            if (d == null || (host = Text(d, d + len)) == null) return r;
+            int at = 2 * (host.Length + 1) + 16;        // both events have 16 bytes between the name and the results
+            if (at + 2 > len) return r;
+            foreach (string s in (Text(d + at, d + len) ?? "").Split(';', ' '))
+            {
+                IPAddress a;
+                if (s.Length < 3 || s.IndexOfAny(new char[] { '.', ':' }) < 0 || !IPAddress.TryParse(s, out a)) continue;
+                r.Add((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString());
+            }
+            return r;
+        }
+
+        public static bool ParseSend(int id, byte* d, int len, out int pid, out int bytes, out string ip)
+        {
+            pid = 0; bytes = 0; ip = null;
+            bool v4 = id == 10 || id == 42, v6 = id == 26 || id == 58;
+            if (d == null || !(v4 || v6) || len < (v4 ? 20 : 44)) return false;
+            pid = *(int*)d; bytes = *(int*)(d + 4);
+            byte[] a = new byte[v4 ? 4 : 16];
+            for (int i = 0; i < a.Length; i++) a[i] = d[8 + i];
+            IPAddress x = new IPAddress(a);
+            if (x.IsIPv4MappedToIPv6) { x = x.MapToIPv4(); a = x.GetAddressBytes(); }
+            if (IPAddress.IsLoopback(x) || (a.Length == 4 ? a[0] >= 224 : a[0] == 0xFF)) return false;   // local and broadcast traffic
+            ip = x.ToString();
+            return bytes > 0;
+        }
+
+        // \Device\HarddiskVolume3\... -> C:\...
+        public static string DosPath(string nt)
+        {
+            if (nt.StartsWith("\\??\\", StringComparison.Ordinal)) return nt.Substring(4);
+            foreach (KeyValuePair<string, string> kv in Sys.Drives())
+                if (nt.StartsWith(kv.Key + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Value + nt.Substring(kv.Key.Length);
+            return nt;
+        }
+
+        private static string NtPath(string p)
+        {
+            if (p.StartsWith("\\??\\", StringComparison.Ordinal)) p = p.Substring(4);
+            foreach (KeyValuePair<string, string> kv in Sys.Drives())
+                if (p.StartsWith(kv.Value + "\\", StringComparison.OrdinalIgnoreCase)) return kv.Key + p.Substring(2);
+            return p;
+        }
+    }
+}
