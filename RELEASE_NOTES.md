@@ -1,9 +1,12 @@
 **Beta.** New in this version:
 
-- The camera and microphone ask for your permission every time.
-- File protection follows stolen data between programs, stops ransomware and uses decoy files.
-- Six ways around the protection in version 0.2 are closed. If you use 0.2, please update.
-- Straznik can install itself and start with Windows. The window is also available in Polish.
+- **A card for every app:** what it may do, which kinds of sensitive files it read, where it sent data and what changed after an update. AI apps have their own view, also agents that run inside Node.js or Python.
+- **Permissions in one list,** with the doubtful ones marked. Straznik can take away starting with Windows and accepting connections, and give both back.
+- **It observes first.** For seven days it freezes only what can hardly be a mistake, then shows what it would have frozen and lets you decide.
+- **Fewer false alarms.** Reading or packing documents without sending them is no longer reported. [Measured](MEASUREMENTS.md) with about 60 ordinary apps.
+- **Works with Microsoft Defender:** checks a suspicious program, shows the state of Windows protection and turns on what is off, one setting at a time.
+- **Reports in plain words,** with facts and guesses kept apart, and a copy without names that you can share.
+- More tricks of thieves are closed, among them archives, slow reading, hidden browsers and restarting a program or a script. [THREAT_MODEL.md](THREAT_MODEL.md) lists them, with the ones that still work.
 
 **Not verified yet:** the camera and microphone lock was tested with simulated devices only. Please report how it works on your computer.
 
