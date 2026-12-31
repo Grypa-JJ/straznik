@@ -1,0 +1,11 @@
+# For AI agents working in this repository
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first, above all the part for AI agents. In short:
+
+- Straznik is a defensive Windows program in C# 5 (.NET Framework 4.8). No newer syntax, no downloaded libraries, no connections to the internet.
+- Build: `powershell -ExecutionPolicy Bypass -File build.ps1`. Test: `.\Straznik.exe --selftest --out result.txt`, the last line must be `ALL OK`. Texts: `python tools/check_lang.py`.
+- Do not run `--admintest`, `tools/apps.ps1` or `tools/load.ps1` on someone's computer. They belong on GitHub Actions.
+- Where things are: `src/Engine.cs` rates what programs do, `src/Guard.cs` says which files are sensitive, `src/Protect.cs` checks who a program is and stops it, `src/Sensors.cs` guards the camera and microphone, `src/Tests.cs` holds all tests.
+- A text shown to the user goes through `L.T` or `L.F` and gets a line in `lang/pl.txt`.
+- Never add real malware, stolen data or personal data. Never weaken a check to make a test pass.
+- Say in the pull request that you are an AI agent, which model, and who runs you.

@@ -157,13 +157,9 @@ Straznik is free, open source (MIT) and looking for people and AI agents who wan
 
 ## Install
 
-Download `Straznik.exe` from [Releases](https://github.com/Grypa-JJ/straznik/releases), start it and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.
+**There is no ready file to download yet.** For now, build it yourself as described below; it takes a few seconds. Then start `Straznik.exe` and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.
 
-The file is not signed with a paid certificate, so Windows may warn that the publisher is unknown. To check that it was built from this source code by GitHub Actions:
-
-```powershell
-gh attestation verify Straznik.exe --repo Grypa-JJ/straznik
-```
+Files from future [releases](https://github.com/Grypa-JJ/straznik/releases) will be built from this source code by GitHub Actions, and `gh attestation verify Straznik.exe --repo Grypa-JJ/straznik` will confirm it. They are not signed with a paid certificate, so Windows may warn that the publisher is unknown.
 
 Uninstall it in Straznik's settings or in the Windows list of apps. That removes the program, its settings, reports, decoy files and firewall rules.
 
@@ -192,7 +188,7 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 .\Straznik.exe --admintest --part ransomware --out ransomware.txt
 ```
 
-`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, pack documents into an archive, send them through an invisible browser, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, archive, browser, ransomware, health, system or install. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
+`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, pack documents into an archive, send them through an invisible browser, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, archive, browser, ransomware, health, system, install or defender (the last one only on GitHub Actions, because it changes Windows settings). The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
 
 **Not verified:** the camera and microphone lock was tested with a simulated device record and a real process, not yet with a physical camera and microphone. The scanner was run on more than 20 real apps, but never on the original `umber-finch.bin`, only on similar test files.
 
