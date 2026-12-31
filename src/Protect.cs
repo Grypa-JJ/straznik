@@ -217,10 +217,36 @@ namespace Straznik
         public static bool Resume(int pid, string path) { return With(pid, path, 0x0800, delegate(IntPtr h) { return NtResumeProcess(h) == 0; }); }
         public static bool Kill(int pid, string path) { return With(pid, path, 0x0001, delegate(IntPtr h) { return TerminateProcess(h, 1); }); }
 
+        // Freezing a program does not stop the processes that send data for it, for example a browser without a window.
+        public static void FreezeHelper(Incident i, int pid)
+        {
+            string path = Sys.PathOf(pid);
+            if (path == null || pid == i.Pid) return;
+            if (path.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase)) { ProgramFacts p = Facts.OfFile(path, 1000); if (p.Windows && !p.Script && !p.Tool) return; }
+            lock (i.AlsoFrozen)
+            {
+                if (i.AlsoFrozen.ContainsKey(pid) || !Freeze(pid, path)) return;
+                i.AlsoFrozen[pid] = path; i.Frozen = true;
+            }
+            string s = L.F("Also froze {0}, which was sending data for it.", Path.GetFileName(path));
+            if (!i.Actions.Contains(s)) i.Actions.Add(s);
+        }
+
+        public static bool ResumeAll(Incident i) { return All(i, Resume); }
+        public static bool KillAll(Incident i) { return All(i, Kill); }
+
+        private static bool All(Incident i, Func<int, string, bool> f)
+        {
+            bool ok = f(i.Pid, i.Program.Path);
+            lock (i.AlsoFrozen) { foreach (KeyValuePair<int, string> h in i.AlsoFrozen) ok |= f(h.Key, h.Value); i.AlsoFrozen.Clear(); }
+            return ok;
+        }
+
         public static void Block(Incident i)
         {
-            i.Frozen = Freeze(i.Pid, i.Program.Path);
-            i.Actions.Add(i.Frozen ? L.T("The program was frozen. It does nothing until you decide what happens next.")
+            bool main = i.Frozen = Freeze(i.Pid, i.Program.Path);
+            foreach (int pid in i.Helpers.Distinct().ToArray()) FreezeHelper(i, pid);
+            i.Actions.Add(main ? L.T("The program was frozen. It does nothing until you decide what happens next.")
                                    : L.T("The program could not be frozen (it has already exited or Windows protects it)."));
             if (i.Program.Windows || i.Program.Script || i.Program.Tool)
                 i.Actions.Add(L.F("The network was not cut off, because other programs also use {0}.", i.Program.File));

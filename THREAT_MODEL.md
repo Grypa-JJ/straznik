@@ -26,8 +26,8 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Copy the data, let another program send the copy | The copy is followed for an hour. Tested. |
 | Pack documents into an archive first | The archive is followed for an hour. Tested. |
 | Read slowly, below 40 documents a minute | 200 documents within an hour count as well. Tested. |
-| Send through a browser nobody can see | Counted for the program that started the browser. Tested. |
-| Create thousands of files to push out the traces | Each program has its own limit. Tested. |
+| Send through a browser nobody can see | Counted for the program that started the browser, and the browser is frozen too. Tested. |
+| Create thousands of files to push out the traces | Each program has its own limit. Tested. Hundreds of thousands of files within an hour could still do it. |
 | Hold a file open so that checking it never ends | Every check has a time limit. Tested. |
 | Restart the program after every few dozen documents | **Open.** Each process is counted separately. |
 | Hand the data to a browser window you already have open | **Open.** It looks the same as your own upload. |

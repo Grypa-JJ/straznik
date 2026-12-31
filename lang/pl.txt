@@ -9,6 +9,7 @@ After reading the files, the program sent {0}. => Po przeczytaniu plików progra
 Allow this time => Pozwól tym razem
 allowed => pozwolono
 already gone => już zakończony
+Also froze {0}, which was sending data for it. => Zamrożono też program {0}, który wysyłał dla niego dane.
 and {0} more => i {0} więcej
 anti-fraud service that recognises the browser => usługa antyfraudowa rozpoznająca przeglądarkę
 antivirus and encryption status => stan antywirusa i szyfrowania
@@ -191,6 +192,7 @@ Something turned the microphone on without your consent in Straznik. It was mute
 SSH key => klucz SSH
 Started by => Uruchomiony przez
 Started {0} under remote control, which gives access to the passwords and logins saved in it. => Uruchomił {0} ze zdalnym sterowaniem, co daje dostęp do zapisanych w niej haseł i logowań.
+Started {0} without a window, which is a way to send data unnoticed. => Uruchomił program {0} bez okna, a tak można wysyłać dane niepostrzeżenie.
 startup entry => wpis autostartu
 startup folder => folder autostartu
 State => Stan

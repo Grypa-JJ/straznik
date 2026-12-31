@@ -201,5 +201,7 @@ namespace Straznik
         public List<string> Actions = new List<string>();
         public string ReportPath;
         public bool Frozen;
+        public List<int> Helpers = new List<int>();                                       // processes that sent data for the program
+        public Dictionary<int, string> AlsoFrozen = new Dictionary<int, string>();
     }
 }

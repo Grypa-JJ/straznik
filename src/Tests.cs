@@ -387,6 +387,14 @@ namespace Straznik
             Action<GuardEngine, int> browse = delegate(GuardEngine e, int owner) { e.HiddenFor = delegate(int p) { return p == 9 ? owner : 0; }; Docs(e, 7, 60, 0.1); e.Send(9, 9000000, "203.0.113.5", T0.AddSeconds(20)); e.Tick(T0.AddSeconds(21)); };
             Check("browser: data sent by an invisible browser counts for the program that started it", Team(bad, null, chrome, delegate(GuardEngine e) { browse(e, 7); }).Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Sent == 9000000));
             Check("browser: your own browsing does not", Team(bad, null, chrome, delegate(GuardEngine e) { browse(e, 0); }).All(i => i.Sent == 0));
+            a = Team(bad, null, chrome, delegate(GuardEngine e) { e.Browser(7, "chrome.exe", T0); Docs(e, 7, 60, 0.1); });
+            Check("browser: an unknown program that read many documents is blocked before the invisible browser sends anything", a.Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Sent == 0));
+            Check("browser: starting an invisible browser alone is normal", Team(bad, null, chrome, delegate(GuardEngine e) { e.Browser(7, "chrome.exe", T0); e.Tick(T0.AddSeconds(1)); }).Count == 0);
+            List<int> late = new List<int>();
+            a = Team(bad, plain, null, delegate(GuardEngine e) { e.Joined = delegate(Incident i, int p) { late.Add(p); }; Docs(e, 8, 1, 1); Docs(e, 7, 60, 0.1); e.Send(8, 9000000, "203.0.113.5", T0.AddSeconds(20)); e.Tick(T0.AddSeconds(21)); });
+            Check("helper: a child that sends for the program is named, also when it read a document of its own", a.Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Helpers.Contains(8)) && late.Count == 0);
+            a = Team(bad, plain, null, delegate(GuardEngine e) { e.Joined = delegate(Incident i, int p) { if (i.Pid == 7) late.Add(p); }; e.Read(7, ChromeLogins, FileRules.Classify(ChromeLogins), T0); e.Send(8, 5000, "203.0.113.5", T0.AddSeconds(5)); e.Send(8, 5000, "203.0.113.5", T0.AddSeconds(6)); });
+            Check("helper: one that starts sending later is stopped as well, once", late.SequenceEqual(new int[] { 8 }));
             Check("browser: an invisible one is recognised", GuardSession.Hidden("msedge.exe --headless=new --user-data-dir=C:\\t x") && GuardSession.Hidden("chrome --window-position=-32000,0") && !GuardSession.Hidden("chrome.exe --profile-directory=Default") && !GuardSession.Hidden(null));
             a = Play(bad, false, null, delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Started(7); Send(e, 9000000, 20); e.Tick(T0.AddSeconds(21)); });
             Check("a new process does not answer for a finished one with the same number", a.All(i => i.Sent == 0));
@@ -875,10 +883,12 @@ namespace Straznik
                 {
                     g.Start(); Thread.Sleep(800);
                     p = Decoy.Start(exe, docs, beat, "browser");
-                    bool ok = Wait(delegate { lock (got) return got.Any(i => i.Frozen && i.Sent > 0); }, 25000);
+                    bool ok = Wait(delegate { lock (got) return got.Any(i => i.Frozen); }, 25000);
                     t.Check("browser: a program that sends documents through an invisible browser is frozen", ok);
+                    Thread.Sleep(500); long before = Interlocked.Read(ref received); Thread.Sleep(2500);
+                    t.Check("browser: the invisible browser is frozen too and nothing more gets out", ok && Interlocked.Read(ref received) == before);
                     t.Info("received by the test server: " + Interlocked.Read(ref received) / 1024 + " KB, " + g.Diagnostics);
-                    lock (got) foreach (Incident i in got) t.Info(i.Risk + " (" + i.Score + "), sent " + i.Sent);
+                    lock (got) foreach (Incident i in got) t.Info(i.Risk + " (" + i.Score + "), sent " + i.Sent + ": " + string.Join(" ", i.Reasons.Select(r => r.Text).Concat(i.Actions).ToArray()));
                 }
                 finally
                 {

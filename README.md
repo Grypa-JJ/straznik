@@ -69,6 +69,7 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 | Reads another kind of secret as well | +20 each |
 | Opens a decoy file | +70 |
 | Starts a browser under remote control on your real profile | +60 |
+| Starts a browser without a window after reading secrets or many documents | +20 |
 | Turns three or more documents into unreadable, encrypted data | +60 |
 | Changes 40 or more documents or photos within a minute | +30 |
 | Sends data after reading a secret or picking up such an archive | +20 |
@@ -89,7 +90,7 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 - Interpreters can be allowed once, but never trusted for good, because any script could then use that trust.
 - If Windows stops delivering events, Straznik notices within seconds, tells you and starts again.
 - Samples are checked on your computer. Reports say *what kind* of data was found and never include the data itself.
-- A browser without a window counts for the program that started it, so it cannot be used to send data on the quiet.
+- A browser without a window counts for the program that started it, so it cannot be used to send data on the quiet. When a program is frozen, the browser and other processes that sent data for it are frozen too.
 - You can choose to be only warned, to have high-risk programs frozen, or to observe first.
 
 ### The first week

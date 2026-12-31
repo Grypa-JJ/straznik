@@ -625,7 +625,7 @@ namespace Straznik
                 bool was = i.Frozen;
                 if (trust) { Trust.Add(i.Program); ShowTrusted(); } else if (guard != null) guard.AllowOnce(i.Pid, i.Program.Path);
                 Firewall.UnblockExe(i.Program.Path);
-                if (i.Frozen) { Blocker.Resume(i.Pid, i.Program.Path); i.Frozen = false; }
+                if (i.Frozen) { i.Frozen = false; Blocker.ResumeAll(i); }
                 SetStatus(i, L.T(trust ? "restored, trusted" : "restored once"));
                 History.Decide(i, was ? "undone" : "trusted"); ShowTotals();
                 return true;
@@ -647,7 +647,7 @@ namespace Straznik
 
         private void End(Incident i)
         {
-            bool ok = Blocker.Kill(i.Pid, i.Program.Path);
+            bool ok = Blocker.KillAll(i);
             i.Frozen = false;
             if (ok) { History.Decide(i, "ended"); ShowTotals(); }
             SetStatus(i, L.T(ok ? "ended" : "already gone"));
@@ -669,7 +669,7 @@ namespace Straznik
             DialogResult r = MessageBox.Show(this, L.F("Frozen programs: {0}.\n\nYes: end them.\nNo: let them continue without protection.\nCancel: keep Straznik open.", string.Join(", ", frozen.Select(i => i.Program.File).Distinct().ToArray())),
                 "Straznik", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
             if (r == DialogResult.Cancel) { e.Cancel = true; return; }
-            foreach (Incident i in frozen) if (r == DialogResult.Yes) End(i); else { Blocker.Resume(i.Pid, i.Program.Path); i.Frozen = false; }
+            foreach (Incident i in frozen) if (r == DialogResult.Yes) End(i); else { i.Frozen = false; Blocker.ResumeAll(i); }
         }
 
         // ---- camera and microphone ----

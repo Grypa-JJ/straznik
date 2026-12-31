@@ -13,7 +13,7 @@ namespace Straznik
     // Knows nothing about Windows or ETW, so all of it can be covered by tests.
     public sealed class GuardEngine
     {
-        public const int WarnAt = 50, BlockAt = 80, MassFiles = 40, SlowFiles = 200, MinBroken = 3, EarlyFiles = 200;
+        public const int WarnAt = 50, BlockAt = 80, MassFiles = 40, SlowFiles = 200, MinBroken = 3, EarlyFiles = 2000, MaxTraces = 100000;
         private static readonly TimeSpan MassWindow = TimeSpan.FromSeconds(60), SlowWindow = TimeSpan.FromHours(1), CaseLife = TimeSpan.FromHours(1), WarnQuiet = TimeSpan.FromMinutes(30);
 
         private sealed class Case
@@ -33,6 +33,9 @@ namespace Straznik
             public HashSet<string> Ips = new HashSet<string>(), Sampled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, List<string>> Found = new Dictionary<string, List<string>>();
             public Risk Told = Risk.None;
+            public string Browser;                             // started without a window
+            public HashSet<int> Helpers = new HashSet<int>();   // processes that sent data for this program
+            public Incident Reported;
         }
 
         private sealed class Taint { public int Pid; public string From, Label; public Kind Kind; public DateTime At; }
@@ -51,6 +54,7 @@ namespace Straznik
 
         public Func<int, int> Parent = delegate { return 0; };
         public Func<int, int> HiddenFor = delegate { return 0; };                     // the program that started a browser nobody can see, or 0
+        public Action<Incident, int> Joined = delegate { };                           // another process started sending for a program already reported as high risk
         public Func<string, bool> IsBroken = delegate { return false; };
         public Func<string, string> FullName = delegate(string p) { return p; };      // one file can be opened under a long and a short (8.3) name
 
@@ -148,20 +152,34 @@ namespace Straznik
             foreach (string f in made.Keys) Wrote(pid, f, now);
         }
 
-        // Only data sent AFTER a sensitive file was read counts. Data sent by a child process counts for its parent.
+        // Only data sent AFTER a sensitive file was read counts. Data sent by a child process counts for its parent,
+        // also when the child has read a harmless document of its own.
         public void Send(int pid, int bytes, string ip, DateTime now)
         {
-            Case c;
-            if (!cases.TryGetValue(pid, out c))
-            {
-                if (!anySecrets) return;
-                int up = HiddenFor(pid);
-                pid = up != 0 ? up : Parent(pid);
-                if (pid <= 4 || !cases.TryGetValue(pid, out c) || (c.StolenLabel == null && !c.Many)) return;
-            }
+            Case c, o;
+            if (cases.TryGetValue(pid, out c)) Sent(pid, c, bytes, ip, now);
+            if (!anySecrets || c != null && (c.Secrets.Count > 0 || c.Many)) return;
+            int up = HiddenFor(pid);
+            if (up == 0) up = Parent(pid);
+            if (up <= 4 || !cases.TryGetValue(up, out o) || (o.StolenLabel == null && !o.Many)) return;
+            if (o.Helpers.Count < 50 && o.Helpers.Add(pid) && o.Reported != null) Joined(o.Reported, pid);
+            Sent(up, o, bytes, ip, now);
+        }
+
+        private void Sent(int pid, Case c, int bytes, string ip, DateTime now)
+        {
             c.Sent += bytes; c.Last = now; c.Dirty = true;
             if (c.Ips.Count < 30) c.Ips.Add(ip);
             if ((now - c.LastEval).TotalMilliseconds >= 100) Evaluate(pid, c, now);
+        }
+
+        // The program started a browser that has no window.
+        public void Browser(int pid, string file, DateTime now)
+        {
+            ProgramFacts p = facts(pid);
+            if (p == null || (p.Windows && !p.Script) || Ignored(pid, p)) return;
+            Case c = CaseOf(pid, p, now);
+            c.Browser = file; Evaluate(pid, c, now);
         }
 
         // A document was overwritten, renamed or deleted.
@@ -184,7 +202,7 @@ namespace Straznik
             if (c.StolenLabel == null && FileRules.LooksLikeDocument(path)) return;       // converting photos is not packing them
             Taint t = new Taint(); t.Pid = pid; t.From = c.P.File; t.At = now;
             t.Kind = c.StolenLabel == null ? Kind.Archive : c.StolenKind; t.Label = c.StolenLabel;
-            if (taints.Count >= 20000) foreach (string k in taints.OrderBy(x => x.Value.At).Take(10000).Select(x => x.Key).ToArray()) taints.Remove(k);
+            if (taints.Count >= MaxTraces) foreach (string k in taints.OrderBy(x => x.Value.At).Take(MaxTraces / 2).Select(x => x.Key).ToArray()) taints.Remove(k);
             taints[FullName(path)] = t;
         }
 
@@ -193,7 +211,7 @@ namespace Straznik
         {
             Dictionary<string, DateTime> made;
             if (!early.TryGetValue(pid, out made)) { if (early.Count >= 2000) return; early[pid] = made = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase); }
-            if (made.Count >= EarlyFiles && !made.ContainsKey(path)) made.Remove(made.OrderBy(x => x.Value).First().Key);
+            if (made.Count >= EarlyFiles && !made.ContainsKey(path)) foreach (string k in made.OrderBy(x => x.Value).Take(EarlyFiles / 2).Select(x => x.Key).ToArray()) made.Remove(k);
             made[path] = now;
         }
 
@@ -268,6 +286,7 @@ namespace Straznik
                     }
                 if (c.Found.Count > 0) r.Add(new Reason(L.F("A sample of the files it read contains sensitive data ({0}).", string.Join(", ", c.Found.Values.SelectMany(x => x).Select(x => x.Split(':')[0]).Distinct().ToArray())), 30));
             }
+            if (c.Browser != null && (c.Many || c.Secrets.Count > 0)) r.Add(new Reason(L.F("Started {0} without a window, which is a way to send data unnoticed.", c.Browser), 20));
             if (r.Count == 0) return;
 
             if (!c.P.Signed) r.Add(new Reason(L.T("The program has no valid digital signature, so its author is unknown."), 20));
@@ -297,6 +316,8 @@ namespace Straznik
             i.Addresses.AddRange(c.Ips);
             foreach (Kind k in c.Secrets.Keys) i.Kinds.Add(k == Kind.Remote ? Kind.Browser : k == Kind.Archive ? Kind.Document : k);
             if (c.Docs.Count > 0 && (c.Many || c.Found.Count > 0)) i.Kinds.Add(Kind.Document);
+            i.Helpers.AddRange(c.Helpers);
+            if (risk == Risk.Block) c.Reported = i;
             report(i);
         }
 
@@ -370,16 +391,37 @@ namespace Straznik
 
         private enum What { Read, Send, Change, Wrote, Copy, Browser, Start }
         private struct Item { public What W; public int Pid, N; public string Text; public Sensitive S; }
-        private sealed class Open { public string Path; public Sensitive S; public bool Out, Copy; public HashSet<int> Readers = new HashSet<int>(), Writers = new HashSet<int>(); }
+        private sealed class Open { public string Path; public Sensitive S; public bool Out, Copy; public int Maker; public long At; public HashSet<int> Readers, Writers; }
+
+        // Names of files worth following. A filter instead of a list: nothing can be pushed out of it, and a false match only costs one more check.
+        private sealed class Filter
+        {
+            private int[] now = new int[1 << 17], before = new int[1 << 17];
+            private DateTime since = DateTime.Now;
+            public int Count;
+
+            public void Add(string s)
+            {
+                if (DateTime.Now - since > TimeSpan.FromHours(1)) { before = now; now = new int[1 << 17]; since = DateTime.Now; }
+                int h = StringComparer.OrdinalIgnoreCase.GetHashCode(s);
+                now[(h >> 5) & 0x1FFFF] |= 1 << (h & 31); Count++;
+            }
+
+            public bool Has(string s)
+            {
+                int h = StringComparer.OrdinalIgnoreCase.GetHashCode(s), i = (h >> 5) & 0x1FFFF;
+                return ((now[i] | before[i]) & (1 << (h & 31))) != 0;
+            }
+        }
         private sealed class Proc { public int Parent; public string Path; }
 
         private readonly string name;
         private EtwSession etw;
         private readonly BlockingCollection<Item> queue = new BlockingCollection<Item>(200000);
-        private readonly Dictionary<long, Open> open = new Dictionary<long, Open>();
+        private Dictionary<long, Open> open = new Dictionary<long, Open>(), openBefore = new Dictionary<long, Open>();
         private readonly Dictionary<int, bool> hotPids = new Dictionary<int, bool>();                  // processes that opened someone's secrets
         private readonly Dictionary<int, bool> docPids = new Dictionary<int, bool>();                  // programs that opened documents: true if their files are followed
-        private HashSet<string> hotFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase), hotBefore = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // names of files those processes wrote
+        private readonly Filter hotFiles = new Filter();                                                     // names of files those processes wrote
         private readonly ConcurrentDictionary<int, int> hidden = new ConcurrentDictionary<int, int>();       // browser started without a window -> the program that started it
         private readonly ConcurrentDictionary<int, int> olderParents = new ConcurrentDictionary<int, int>();
         private readonly ConcurrentDictionary<int, Proc> procs = new ConcurrentDictionary<int, Proc>();
@@ -392,7 +434,7 @@ namespace Straznik
         public long Events, Dropped;
         public int Restarts;
         public string LastError = "none";
-        public string Diagnostics { get { return "copies followed: " + (hotFiles.Count + hotBefore.Count) + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
+        public string Diagnostics { get { return "copies followed: " + hotFiles.Count + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
         public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
 
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
@@ -402,8 +444,10 @@ namespace Straznik
                 delegate(string p) { return Patience.Try(delegate { return Sampler.CheckFile(DosPath(p)); }, new List<string>(), 1500); }, delegate(Incident i)
                 {
                     for (int k = 0; k < i.Addresses.Count; k++) { string n; if (names.TryGetValue(i.Addresses[k], out n)) i.Addresses[k] = n + " (" + i.Addresses[k] + ")"; }
+                    foreach (int b in hidden.Where(x => x.Value == i.Pid).Select(x => x.Key).ToArray()) { i.Helpers.Add(b); i.Helpers.AddRange(procs.Where(x => x.Value.Parent == b).Select(x => x.Key)); }
                     report(i);
                 });
+            engine.Joined = delegate(Incident i, int pid) { if (i.Frozen) Blocker.FreezeHelper(i, pid); };
             engine.Parent = ParentOf;
             engine.HiddenFor = delegate(int pid) { int o; return hidden.Count > 0 && (hidden.TryGetValue(pid, out o) || hidden.TryGetValue(ParentOf(pid), out o)) ? o : 0; };
             engine.FullName = delegate(string p) { return Sys.LongPath(DosPath(p)); };
@@ -480,7 +524,7 @@ namespace Straznik
 
         private void Restart()
         {
-            try { etw.Dispose(); open.Clear(); Connect(); Restarts++; Tell(L.T("Protection had stopped receiving events and was restarted.")); }
+            try { etw.Dispose(); open.Clear(); openBefore.Clear(); Connect(); Restarts++; Tell(L.T("Protection had stopped receiving events and was restarted.")); }
             catch (System.ComponentModel.Win32Exception ex) { ended = true; Tell(L.F("PROTECTION IS NOT WORKING: {0}", ex.Message)); Thread.Sleep(2000); }
         }
 
@@ -499,7 +543,7 @@ namespace Straznik
                     ProgramFacts parent = FactsOf(i.N);
                     if (parent == null || parent.Windows && !parent.Script || parent.File.Equals(Path.GetFileName(i.Text), StringComparison.OrdinalIgnoreCase)) break;
                     string cmd = Sys.CommandLine(i.Pid);
-                    if (Hidden(cmd)) hidden[i.Pid] = i.N;
+                    if (Hidden(cmd)) { hidden[i.Pid] = i.N; engine.Browser(i.N, Path.GetFileName(i.Text), now); }
                     if (RemoteControl(cmd))
                         engine.Read(i.N, i.Text, new Sensitive(Kind.Remote, Path.GetFileName(i.Text)), now);
                     break;
@@ -558,35 +602,35 @@ namespace Straznik
             if (id == 12)
             {
                 if (!ParseCreate(version, d, len, out obj, out path)) return;
-                open.Remove(obj);
+                open.Remove(obj); openBefore.Remove(obj);
                 if (pid == self || pid <= 4) return;
                 Sensitive s = FileRules.Classify(path);
-                if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; }
+                if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; Recall(pid, true); }
                 bool docs;
-                if (s != null && s.Kind == Kind.Document && !docPids.ContainsKey(pid)) { if (docPids.Count > 2000) docPids.Clear(); docPids[pid] = MayPack(pid); }
-                bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid) || s == null && docPids.TryGetValue(pid, out docs) && docs && !FileRules.LooksLikeDocument(path), copy = hotFiles.Count > 0 && Followed(LastPart(path));
+                if (s != null && s.Kind == Kind.Document && !docPids.ContainsKey(pid)) { if (docPids.Count > 2000) docPids.Clear(); if (docPids[pid] = MayPack(pid)) Recall(pid, false); }
+                bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid) || s == null && docPids.TryGetValue(pid, out docs) && docs && !FileRules.LooksLikeDocument(path), copy = hotFiles.Count > 0 && hotFiles.Has(LastPart(path));
                 // Opened in a way that creates or overwrites the file. Windows does not always report the writes themselves.
                 int how = (*(int*)(d + (version == 0 ? 24 : 20)) >> 24) & 0xFF;
                 if (isOut && how != 1) Tainted(pid, path);
-                if (s == null && !isOut && !copy) return;
-                f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy;
-                if (open.Count > 100000) open.Clear();
+                if (s == null && !isOut && !copy && how == 1) return;
+                f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy; f.At = Events; if (how != 1) f.Maker = pid;
+                if (open.Count > 50000) { openBefore = open; open = new Dictionary<long, Open>(); }
                 open[obj] = f;
                 return;
             }
             if (pid == self || pid <= 4) return;
             if (id == 15 || id == 16)
             {
-                if (!ParseRead(version, d, len, out obj) || !open.TryGetValue(obj, out f)) return;
+                if (!ParseRead(version, d, len, out obj) || (f = Find(obj)) == null) return;
                 if (id == 15)
                 {
-                    if (!f.Readers.Add(pid)) return;
+                    if (!First(ref f.Readers, pid)) return;
                     if (f.S != null) Put(What.Read, pid, 0, f.Path, f.S);
                     if (f.Copy) Put(What.Copy, pid, 0, f.Path, null);
                 }
                 else
                 {
-                    if (!f.Writers.Add(pid)) return;
+                    if (!First(ref f.Writers, pid)) return;
                     if (f.S != null && f.S.Kind == Kind.Decoy) Put(What.Read, pid, 0, f.Path, f.S);
                     if (f.S != null && (f.S.Kind == Kind.Document || f.S.Kind == Kind.Decoy)) Put(What.Change, pid, 0, f.Path, null);
                     if (f.Out) Tainted(pid, f.Path);
@@ -595,7 +639,7 @@ namespace Straznik
             else if (id == 26 || id == 27)
             {
                 if (!ParsePath(version, d, len, out obj, out path)) return;
-                open.TryGetValue(obj, out f);
+                f = Find(obj);
                 Sensitive s = f != null && f.S != null ? f.S : FileRules.Classify(path);
                 if (s != null && s.Kind == Kind.Decoy) Put(What.Read, pid, 0, f != null ? f.Path : path, s);
                 if (s != null && (s.Kind == Kind.Document || s.Kind == Kind.Decoy)) Put(What.Change, pid, 0, f != null ? f.Path : path, null);
@@ -603,14 +647,21 @@ namespace Straznik
             }
         }
 
+        private Open Find(long obj) { Open f; return open.TryGetValue(obj, out f) || openBefore.TryGetValue(obj, out f) ? f : null; }
+        private static bool First(ref HashSet<int> seen, int pid) { if (seen == null) seen = new HashSet<int>(); return seen.Add(pid); }
+
+        // Archivers and careful thieves create the target file first and open the sources later, so files made earlier are followed too.
+        private void Recall(int pid, bool secrets)
+        {
+            foreach (Open f in open.Values.Concat(openBefore.Values).Where(x => x.Maker == pid && !x.Out && (secrets || x.S == null && !FileRules.LooksLikeDocument(x.Path))).OrderByDescending(x => x.At).Take(GuardEngine.EarlyFiles).ToArray())
+            { f.Out = true; Tainted(pid, f.Path); }
+        }
+
         private void Tainted(int pid, string path)
         {
-            if (hotFiles.Count > 5000) { hotBefore = hotFiles; hotFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
             hotFiles.Add(LastPart(path));
             Put(What.Wrote, pid, 0, path, null);
         }
-
-        private bool Followed(string name) { return hotFiles.Contains(name) || hotBefore.Contains(name); }
 
         private static string LastPart(string p) { return p.Substring(p.LastIndexOf('\\') + 1); }
 
