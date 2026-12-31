@@ -331,7 +331,7 @@ namespace Straznik
         {
             c.LastEval = now; c.Dirty = false;
             if ((c.P.Pending || c.Later.Count > 0) && !Settle(pid, c, now)) return;
-            CheckDamage(c);
+            if (c.Broken.Count < MinBroken) CheckDamage(c);        // three are enough, and while more are counted more are lost
             List<Reason> r = new List<Reason>();
             bool packed = c.Secrets.Count > 0 && c.Secrets.Keys.All(k => k == Kind.Archive), broken = c.Broken.Count >= MinBroken;
             // A password fits in a kilobyte. Packed documents do not, and most programs send a little now and then.
@@ -596,8 +596,24 @@ namespace Straznik
             if (etw != null) etw.Dispose();
         }
 
+        // .NET translates a method when it runs for the first time, which costs time exactly when a program is encrypting your files. So everything is rehearsed once.
+        private void Rehearse()
+        {
+            try
+            {
+                ProgramFacts p = new ProgramFacts(); p.File = "x.exe"; p.Path = @"C:\x.exe"; p.Signature = "";
+                GuardEngine e = new GuardEngine(delegate { return p; }, delegate { return false; }, delegate { return 1; }, delegate { return new List<string>(); }, delegate(Incident i) { i.Actions.Add(""); });
+                e.IsBroken = delegate { Patience.Try(delegate { return Damage.IsBroken(selfPath); }, false, 1000); return true; };
+                for (int i = 0; i < 6; i++) { e.Change(9, @"C:\" + i, DateTime.Now); e.Read(9, @"C:\" + i, new Sensitive(Kind.Document, "x"), DateTime.Now); }
+                e.Tick(DateTime.Now);
+                Blocker.Rehearse();
+            }
+            catch (Exception ex) { LastError = ex.GetType().Name + ": " + ex.Message; }
+        }
+
         private void Work()
         {
+            Rehearse();
             DateTime tick = DateTime.Now, beat = DateTime.Now; long seen = -1, lost = 0;
             while (!queue.IsCompleted)
             {

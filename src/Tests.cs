@@ -1226,7 +1226,9 @@ namespace Straznik
                     bool ok = Wait(delegate { lock (got) return got.Any(i => i.Frozen && i.Broken >= 3); }, 12000);
                     Thread.Sleep(300); int hit = Directory.GetFiles(docs, "*.locked").Length; Thread.Sleep(600);
                     t.Check("ransomware: stopped while encrypting", ok && hit < 300 && hit == Directory.GetFiles(docs, "*.locked").Length);
-                    t.Info("files lost before it was stopped: " + hit + " of 300");
+                    DateTime[] at = Directory.GetFiles(docs).Select(f => File.GetLastWriteTimeUtc(f)).Where(x => p != null && x >= p.StartTime.ToUniversalTime()).OrderBy(x => x).ToArray(); DateTime alarm;
+                    lock (got) alarm = got.Count > 0 ? got[0].When.ToUniversalTime() : DateTime.MinValue;
+                    t.Info("files lost before it was stopped: " + hit + " of 300" + (at.Length < 4 ? "" : ". After the third file: alarm " + (int)(alarm - at[2]).TotalMilliseconds + " ms, last file " + (int)(at[at.Length - 1] - at[2]).TotalMilliseconds + " ms, one file takes " + (int)((at[at.Length - 1] - at[0]).TotalMilliseconds / (at.Length - 1)) + " ms"));
                 }
                 finally { Finish(exe, p); }
         }

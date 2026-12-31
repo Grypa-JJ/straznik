@@ -264,6 +264,14 @@ namespace Straznik
             try { return f(h); } finally { CloseHandle(h); }
         }
 
+        // Translates everything a freeze needs, without freezing anything.
+        public static void Rehearse()
+        {
+            foreach (System.Reflection.MethodInfo m in typeof(Blocker).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly))
+                if ((m.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0) Marshal.Prelink(m); else System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle);
+            With(0, "", 0x1000, delegate { return false; });
+        }
+
         public static bool Freeze(int pid, string path)
         {
             if (pid == Process.GetCurrentProcess().Id) return false;
