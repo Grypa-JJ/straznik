@@ -76,6 +76,13 @@ namespace Straznik
             try { ControlTraceW(0, name, p, 1); } finally { Marshal.FreeHGlobal(p); }
         }
 
+        // Events Windows threw away because nobody read them in time.
+        public long Lost()
+        {
+            IntPtr p = NewProps(false);
+            try { return ControlTraceW(0, name, p, 0) == 0 ? (uint)Marshal.ReadInt32(p, 88) : 0; } finally { Marshal.FreeHGlobal(p); }
+        }
+
         public void Start()
         {
             if (IntPtr.Size != 8) throw new PlatformNotSupportedException("Live monitoring only works on 64-bit Windows.");

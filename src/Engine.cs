@@ -432,6 +432,9 @@ namespace Straznik
         private Thread worker;
         private volatile bool ended;
         public long Events, Dropped;
+        private long lostBefore;
+        // Events Straznik never looked at: skipped by Windows or by the queue here.
+        public long Lost { get { EtwSession e = etw; return Dropped + Interlocked.Read(ref lostBefore) + (e == null || ended ? 0 : e.Lost()); } }
         public int Restarts;
         public string LastError = "none";
         public string Diagnostics { get { return "copies followed: " + hotFiles.Count + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
@@ -514,8 +517,9 @@ namespace Straznik
                 {
                     // Opening any file must produce an event. If none arrived since the last beat, Windows stopped reporting.
                     beat = now;
-                    if (Dropped - lost > 1000) Tell(L.T("So many things happen at once that Straznik cannot check all of them. If you are not copying or installing anything, a program may be trying to blind it."));
-                    lost = Dropped;
+                    long missing = Lost;
+                    if (missing - lost > 1000) Tell(L.T("So many things happen at once that Straznik cannot check all of them. If you are not copying or installing anything, a program may be trying to blind it."));
+                    lost = missing;
                     if (seen == Events) { Restart(); seen = -1; }
                     else { seen = Events; try { using (File.Open(selfPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { } } catch (IOException) { } }
                 }
@@ -524,7 +528,7 @@ namespace Straznik
 
         private void Restart()
         {
-            try { etw.Dispose(); open.Clear(); openBefore.Clear(); Connect(); Restarts++; Tell(L.T("Protection had stopped receiving events and was restarted.")); }
+            try { Interlocked.Add(ref lostBefore, ended ? 0 : etw.Lost()); etw.Dispose(); open.Clear(); openBefore.Clear(); Connect(); Restarts++; Tell(L.T("Protection had stopped receiving events and was restarted.")); }
             catch (System.ComponentModel.Win32Exception ex) { ended = true; Tell(L.F("PROTECTION IS NOT WORKING: {0}", ex.Message)); Thread.Sleep(2000); }
         }
 

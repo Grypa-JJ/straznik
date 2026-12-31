@@ -26,6 +26,7 @@ namespace Straznik
                 case "--selftest": return SelfTest.Run(Opt(args, "--out"));
                 case "--admintest": return AdminTest.Run(Opt(args, "--out"), Opt(args, "--part"));
                 case "--decoy": return Decoy.Run(args);
+                case "--record": { int n; return Recorder.Run(Opt(args, "--out"), Opt(args, "--stop"), int.TryParse(Opt(args, "--seconds"), out n) ? n : 3600); }
                 case "--install": return InstallMode();
                 case "--uninstall": return UninstallMode(args.Contains("--quiet"));
                 case "--fw-block":

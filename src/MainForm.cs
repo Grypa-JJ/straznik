@@ -92,7 +92,7 @@ namespace Straznik
             health.Interval = 2000;
             health.Tick += delegate
             {
-                if (guard != null && !guardInfo.Text.StartsWith("!")) guardInfo.Text = L.F("Protection is on. Events checked: {0}, lost: {1}, restarts: {2}.", guard.Events, guard.Dropped, guard.Restarts);
+                if (guard != null && !guardInfo.Text.StartsWith("!")) guardInfo.Text = L.F("Protection is on. Events checked: {0}, lost: {1}, restarts: {2}.", guard.Events, guard.Lost, guard.Restarts);
                 int m = (int)(DateTime.Now - counted).TotalMinutes;
                 if (guard != null && m >= 10) { counted = DateTime.Now; History.Ran(Math.Min(m, 15)); ShowTotals(); }      // longer means the computer was asleep
                 if (guard != null) Review();

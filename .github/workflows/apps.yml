@@ -1,0 +1,27 @@
+name: apps
+# Started by hand: installs dozens of ordinary apps to count false alarms and measures the load.
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: 'Which groups to run, as a JSON list'
+        default: '["talk","backup","dev","media","ai","load"]'
+permissions:
+  contents: read
+jobs:
+  apps:
+    name: ${{ matrix.group }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: powershell
+        run: ./build.ps1
+      - name: Run
+        shell: powershell
+        run: if ('${{ matrix.group }}' -eq 'load') { ./tools/load.ps1 } else { ./tools/apps.ps1 -Group '${{ matrix.group }}' }
