@@ -61,7 +61,7 @@ namespace Straznik
         public static ProgramFacts OfFile(string path, int maxMs) { return Patience.Try(delegate { return OfFile(path); }, null, maxMs) ?? Describe(path, "unknown"); }
 
         // A check that has begun. Claims: 0 the file has not been opened yet, 1 it carries a signature, -1 it does not.
-        private sealed class Check { public readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew(); public readonly System.Threading.ManualResetEvent Done = new System.Threading.ManualResetEvent(false); public volatile int Claims; }
+        private sealed class Check { public readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew(); public readonly System.Threading.ManualResetEvent Done = new System.Threading.ManualResetEvent(false), Opened = new System.Threading.ManualResetEvent(false); public volatile int Claims; }
         private static readonly Dictionary<string, Check> running = new Dictionary<string, Check>(StringComparer.OrdinalIgnoreCase);
 
         // For protection, which cannot wait. Checking the signature of a big program takes seconds on a busy computer. Until it is known, the program is
@@ -78,20 +78,24 @@ namespace Straznik
                 Check now = c;
                 System.Threading.Tasks.Task.Factory.StartNew(delegate
                 {
-                    try { now.Claims = Sys.CarriesSignature(path) ? 1 : -1; OfFile(path); }
-                    catch (IOException) { } catch (UnauthorizedAccessException) { }
-                    finally { lock (running) running.Remove(path); now.Done.Set(); }
+                    try { now.Claims = Sys.CarriesSignature(path) ? 1 : -1; now.Opened.Set(); OfFile(path); }
+                    catch (IOException) { now.Claims = -1; } catch (UnauthorizedAccessException) { now.Claims = -1; }       // it does not let itself be read: no time for that
+                    finally { lock (running) running.Remove(path); now.Opened.Set(); now.Done.Set(); }
                 }, System.Threading.Tasks.TaskCreationOptions.LongRunning);
             }
-            long age = c.Age.ElapsedMilliseconds;
-            if (age < 300) c.Done.WaitOne((int)(300 - age));
+            // Only an administrator can write there, and files that belong to Windows carry no signature themselves: theirs is in a catalog, so they get time.
+            bool system = Under(path, Sys.WindowsDir) || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+            c.Opened.WaitOne(Left(c, 300));
+            if (c.Claims == -1 && !system) return Known(key, false) ?? Describe(path, "no signature");
+            c.Done.WaitOne(Left(c, c.Claims == -1 ? 3000 : 300));
             f = Known(key, false);
             if (f != null) return f;
-            bool wait = Waiting(c.Claims, c.Age.ElapsedMilliseconds);
-            if (wait && (f = Known(key, true)) != null) return f;           // known, only due for another check
-            f = Describe(path, "unknown"); f.Pending = wait;
+            if (c.Age.ElapsedMilliseconds < 60000 && (f = Known(key, true)) != null) return f;           // known, only due for another check
+            f = Describe(path, "unknown"); f.Pending = Waiting(c.Claims, c.Age.ElapsedMilliseconds);
             return f;
         }
+
+        private static int Left(Check c, int ms) { return (int)Math.Max(0, ms - c.Age.ElapsedMilliseconds); }
 
         public static bool Waiting(int claims, long ms) { return claims == 1 ? ms < 15000 : claims == 0 && ms < 3000; }
 

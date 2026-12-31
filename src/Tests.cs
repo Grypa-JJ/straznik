@@ -859,7 +859,7 @@ namespace Straznik
                 ProgramFacts now = Prog(file, false, false), known = Prog(file, good, false); now.Pending = true; now.Signature = "unknown";
                 List<Incident> l = new List<Incident>(); Risk[] top = new Risk[2];
                 GuardEngine e = new GuardEngine(delegate { return now; }, delegate { return false; }, delegate { return 100000; }, delegate { return new List<string>(); }, l.Add);
-                before(e); e.Tick(T0.AddSeconds(20)); top[0] = Top(l);
+                before(e); e.Tick(T0.AddSeconds(12)); top[0] = Top(l);
                 now = known; e.Tick(T0.AddSeconds(21)); if (after != null) after(e); e.Tick(T0.AddSeconds(40)); top[1] = Top(l);
                 return top;
             };
@@ -873,6 +873,20 @@ namespace Straznik
             Risk[] ransom = slow("x.exe", false, delegate(GuardEngine e) { e.IsBroken = delegate { return true; }; for (int i = 0; i < 60; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.1)); }, null);
             Check("slow signature: encrypting documents is blocked without waiting", ransom[0] == Risk.Block);
             Check("slow signature: waiting has an end, a file that cannot be opened gets less time", Facts.Waiting(1, 14000) && !Facts.Waiting(1, 15000) && Facts.Waiting(0, 2000) && !Facts.Waiting(0, 3000) && !Facts.Waiting(-1, 0));
+            ProgramFacts forever = null; List<Incident> end = new List<Incident>();
+            GuardEngine wait = new GuardEngine(delegate { forever = Prog("Discord.exe", false, false); forever.Pending = true; return forever; }, delegate { return false; }, delegate { return 1; }, delegate { return new List<string>(); }, end.Add);
+            session(wait); wait.Tick(T0.AddSeconds(10)); bool quiet = end.Count == 0; wait.Tick(T0.AddSeconds(16));
+            Check("slow signature: a check that starts again and again buys no more time", quiet && end.Count > 0);
+            string tmp = Path.Combine(Path.GetTempPath(), "straznik-soon-" + Guid.NewGuid().ToString("N") + ".exe"); File.WriteAllBytes(tmp, new byte[2000000]);
+            try
+            {
+                Stopwatch quick = Stopwatch.StartNew(); ProgramFacts bare = Facts.Soon(tmp); long took = quick.ElapsedMilliseconds;
+                File.SetLastWriteTimeUtc(tmp, new DateTime(2020, 1, 1)); ProgramFacts held;
+                using (new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.None)) held = Facts.Soon(tmp);
+                Check("slow signature: a file without one is rated at once, also when it does not let itself be read", !bare.Signed && !bare.Pending && took < 300 && !held.Signed && !held.Pending);
+            }
+            finally { File.Delete(tmp); }
+            Check("slow signature: a Windows tool is recognised at the first look", Facts.Soon(Path.Combine(Environment.SystemDirectory, "esentutl.exe")).Tool);
             byte[] head = new byte[1024]; head[0] = (byte)'M'; head[1] = (byte)'Z'; head[0x3C] = 0x80; head[0x80] = (byte)'P'; head[0x81] = (byte)'E'; head[0x98] = 0x0B; head[0x99] = 2;
             bool none = Sys.CarriesSignature(head, 1024); head[0x98 + 112 + 32] = 1; head[0x98 + 112 + 36] = 1;
             Check("slow signature: a file that carries one is told apart quickly", !none && Sys.CarriesSignature(head, 1024) && !Sys.CarriesSignature(head, 100) && !Sys.CarriesSignature(new byte[1024], 1024));

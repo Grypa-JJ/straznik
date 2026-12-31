@@ -51,6 +51,7 @@ namespace Straznik
             public string Browser;                             // started without a window
             public HashSet<int> Helpers = new HashSet<int>();   // processes that sent data for this program
             public Incident Reported;
+            public DateTime? Since;                            // waiting for the signature
             public List<KeyValuePair<string, Sensitive>> Later = new List<KeyValuePair<string, Sensitive>>();      // reads that are fine only if the signature is
         }
 
@@ -109,6 +110,7 @@ namespace Straznik
                 c = new Case(); c.P = p; cases[pid] = c;
                 Share(c);
             }
+            if (c.P.Pending && c.Since == null) c.Since = now;
             c.Last = c.D.Last = now;
             return c;
         }
@@ -130,7 +132,10 @@ namespace Straznik
         private bool Settle(int pid, Case c, DateTime now)
         {
             ProgramFacts p = facts(pid);
-            if (p == null || p.Pending || !p.Path.Equals(c.P.Path, StringComparison.OrdinalIgnoreCase)) return true;
+            if (p == null || !p.Path.Equals(c.P.Path, StringComparison.OrdinalIgnoreCase)) return true;
+            // A program can change the date of its own file again and again, so that every check starts anew. That buys it no more time than one check.
+            if (p.Pending) { if (c.Since == null || now - c.Since.Value < TimeSpan.FromSeconds(15)) return true; p.Pending = false; }
+            else c.Since = null;
             c.P = p;
             if (Ignored(pid, p) || p.Windows && !p.Script && !p.Tool) { cases.Remove(pid); return false; }
             Share(c);
@@ -166,6 +171,7 @@ namespace Straznik
             Case c = CaseOf(pid, p, now);
             if (p.Pending && (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) || (s.Kind == Kind.Document || s.Kind == Kind.Archive) && (Profiles.Named(p.File) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))))
             {
+                if (c.Since == null) c.Since = now;
                 if (c.Later.Count < 5000) c.Later.Add(new KeyValuePair<string, Sensitive>(path, s));
                 return;
             }
