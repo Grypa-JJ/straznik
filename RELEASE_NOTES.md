@@ -4,6 +4,7 @@
 - **Permissions in one list,** with the doubtful ones marked. Straznik can take away starting with Windows and accepting connections, and give both back.
 - **It observes first.** For seven days it freezes only what can hardly be a mistake, then shows what it would have frozen and lets you decide.
 - **Fewer false alarms.** Reading or packing documents without sending them is no longer reported. [Measured](MEASUREMENTS.md) with about 60 ordinary apps.
+- **A new look.** One screen says in one sentence what is going on, with a cat that holds its paw on your camera until you agree. The questions look the same way. If you prefer it plain, the cat can be hidden.
 - **Works with Microsoft Defender:** checks a suspicious program, shows the state of Windows protection and turns on what is off, one setting at a time.
 - **Reports in plain words,** with facts and guesses kept apart, and a copy without names that you can share.
 - More tricks of thieves are closed, among them archives, slow reading, hidden browsers and restarting a program or a script. [THREAT_MODEL.md](THREAT_MODEL.md) lists them, with the ones that still work.

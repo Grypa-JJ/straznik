@@ -42,11 +42,13 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 
 \* Without administrator rights some scheduled tasks are not visible.
 
+The first screen, **On duty**, shows a cat that holds its paw on whatever is being guarded. Blue means all is quiet, yellow that somebody asks for the camera or microphone, orange that Straznik stopped something, grey that file protection is off. The cat can be hidden in Settings. Everything else is under Apps, Events and Settings.
+
 Everything works only while Straznik is running, so you can install it and let it start with Windows. Straznik has no telemetry and sends nothing on its own. The only online feature is a button that opens VirusTotal in your browser with the fingerprint of a suspicious file, after asking you. Results stay in the `data` folder next to the program. The window is in English, or in Polish on a Polish Windows; you can change that in Settings.
 
 ### Camera and microphone
 
-This is off at first. Choose **Ask me every time** in the Camera and microphone tab.
+This is off at first. Choose **Ask me every time** in Events > Camera and microphone.
 
 1. The microphone is muted in Windows as long as nobody has your permission.
 2. When a program starts using the camera or microphone, Windows tells Straznik which one it is. Straznik freezes the program and asks you.
@@ -74,7 +76,7 @@ The list of apps can be narrowed down to AI apps. For those the card also shows 
 
 Straznik is not an antivirus and does not replace one. When it reports a program, it asks the antivirus built into Windows about that one file and adds the answer to the report. If Defender knows the file as malware, you can let it move the file to quarantine. The check runs on your computer, under your Defender settings.
 
-The Windows protection tab can only make Windows stricter, asks before every change, and can undo what it turned on. It cannot turn the antivirus off.
+The Windows protection page can only make Windows stricter, asks before every change, and can undo what it turned on. It cannot turn the antivirus off.
 
 ### Reports
 
@@ -131,7 +133,7 @@ At first Straznik only observes. It freezes at once what can hardly be a mistake
 
 After seven days it shows you that list. You tick the programs you know and choose whether it should freeze from then on, observe for another week or only warn.
 
-The File protection tab also counts warnings, frozen programs and how often you undid a freeze, so you can see how often Straznik is wrong. These numbers stay on your computer.
+The File protection page also counts warnings, frozen programs and how often you undid a freeze, so you can see how often Straznik is wrong. These numbers stay on your computer.
 
 ### If something does not work
 
@@ -194,7 +196,7 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 
 `--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, pack documents into an archive, send them through an invisible browser, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, archive, browser, ransomware, health, system, install or defender (the last one only on GitHub Actions, because it changes Windows settings). The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
 
-`--part lure` tests the fake CAPTCHA guard with the real Run window and runs only when you name it, because it uses the keyboard and the clipboard. The command in it looks like a trick, but only writes a file.
+`--part lure` tests the fake CAPTCHA guard with the real Run window and runs only when you name it, because it uses the keyboard and the clipboard. The command in it looks like a trick, but only writes a file. `--part window` answers questions with the real keyboard and mouse and is separate for the same reason.
 
 `--part devices` tests the lock on a real camera and microphone and runs only when you name it. It counts pictures and sound samples and never stores them. For about two minutes the microphone is muted, the camera turns off and on, and questions appear and are answered by themselves.
 

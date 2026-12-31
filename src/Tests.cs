@@ -131,7 +131,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); TwoSources(); LureTest.Judge(t); Accident(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); TwoSources(); LureTest.Judge(t); Accident(); LookTest.Judge(t); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally
             {
@@ -522,7 +522,7 @@ namespace Straznik
             {
                 f.Answered = delegate(SensorAsk x, bool allow) { said.Add(x.Name + " " + allow); x.State = allow ? AskState.Allowed : AskState.Denied; };
                 Func<string, Form> ask = delegate(string app) { SensorAsk a = new SensorAsk(); a.Use = new SensorUse(); a.Use.App = app; a.Pids = new List<int>(); a.Asked = DateTime.Now; return f.Question(a); };
-                Action<Form> press = delegate(Form q) { q.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().First(b => b.Text == L.T("Allow this time")).PerformClick(); };
+                Action<Form> press = delegate(Form q) { Sheet.Press(q, L.T("Allow this time")); };
                 Form one = ask(@"C:\one.exe"), two = ask(@"C:\two.exe");
                 press(two); two.Close();
                 Check("question: a click right after it appears does not count", said.Count == 0 && two.Visible);
@@ -535,7 +535,7 @@ namespace Straznik
                 Check("lure question: its event cannot be used against the browser", note.File == "chrome.exe" && note.Path == "");
                 List<string> lure = new List<string>(); f.LureAnswered = delegate(Caught x, bool allow) { lure.Add(x.Text + " " + allow); };
                 Func<string, Form> stop = delegate(string text) { Caught x = new Caught(); x.Text = text; x.What = new Lure.Verdict(); x.Taken = true; return f.LureQuestion(x); };
-                Action<Form> give = delegate(Form q) { q.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().First(b => b.Text == L.T("Give it back, I trust it")).PerformClick(); };
+                Action<Form> give = delegate(Form q) { Sheet.Press(q, L.T("Give it back, I trust it")); };
                 one = stop("one");
                 Check("lure question: a page that copies again and again gets one window", stop("two") == one);
                 give(one);
@@ -1244,6 +1244,7 @@ namespace Straznik
                 if (all || part == "install") { any = true; Installing(t); }
                 if (part == "devices" || part == "devices-off") { any = true; RealDevices.Run(t, dir, part == "devices-off"); }                   // never together with the others: it needs a real camera
                 if (part == "lure") { any = true; LureRun.Run(t, dir); }                   // never together with the others: it uses the clipboard and the keyboard
+                if (part == "window") { any = true; LookTest.Run(t); }                      // the same
                 if (!any) t.Check("unknown part: " + part, false);
             }
             catch (Exception ex) { t.Check("exception: " + ex, false); }

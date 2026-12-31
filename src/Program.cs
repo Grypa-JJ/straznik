@@ -27,6 +27,7 @@ namespace Straznik
             SetDefaultDllDirectories(0x800);
             // Without this .NET refuses paths longer than 260 characters, and a thief could live there.
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+            AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport", true);      // touch still works as a mouse, and one part of Windows less is loaded
             string mode = args.Length > 0 ? args[0] : "";
             switch (mode)
             {
@@ -65,6 +66,12 @@ namespace Straznik
                 Caught c = new Caught(); c.Text = LureTest.Spell("{P} -w {H} -c \"{R} {U} | {X}\"                                        # I am not a {O} - Verification ID: 4412"); c.What = Lure.Judge(c.Text);
                 c.From = @"C:\x\chrome.exe"; c.Site = "example.invalid"; c.Taken = true;
                 Form r = f.LureQuestion(c); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
+            }
+            if (mode == "--shot" && (Opt(args, "--tab") ?? "").StartsWith("ask-"))
+            {
+                if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
+                SensorAsk a = new SensorAsk(); a.Use = new SensorUse(); a.Use.App = @"C:\x\Meeting.exe"; a.Use.Camera = Opt(args, "--tab") == "ask-camera"; a.Frozen = true; a.Asked = DateTime.Now; a.Pids = new System.Collections.Generic.List<int>();
+                Form r = Opt(args, "--tab") == "ask-frozen" ? f.Ask(MainForm.Thief()) : f.Question(a); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
             }
             if (mode == "--shot") { if (Opt(args, "--lang") != null) { L.Load(Opt(args, "--lang")); f.Dispose(); f = new MainForm(mode); } Shot(f, Opt(args, "--out"), Opt(args, "--tab")); }
             Application.Run(f);
@@ -173,15 +180,16 @@ namespace Straznik
         {
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
             DateTime limit = DateTime.Now.AddSeconds(30);
-            t.Interval = 500;
+            t.Interval = 900;           // a question refuses to close right after it appears
             t.Tick += delegate
             {
                 MainForm m = f as MainForm;
-                if (m != null && !m.Ready && DateTime.Now < limit) return;
+                int page; bool real = tab == null || int.TryParse(tab, out page);
+                if (m != null && real && !m.Ready && DateTime.Now < limit) return;
                 t.Stop();
-                if (tab != null && m != null) m.SelectTab(int.Parse(tab));
+                if (m != null && tab != null) if (real) m.SelectTab(int.Parse(tab)); else m.Pretend(tab);       // --tab 0..7, or off, calm, camera, uses, frozen
                 f.Refresh();
-                using (Bitmap b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); b.Save(path); }
+                using (Bitmap b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); using (Graphics g = Graphics.FromImage(b)) Sheet.Paint(f, g, f.Location); b.Save(path); }
                 f.Close();
             };
             t.Start();

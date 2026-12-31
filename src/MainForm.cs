@@ -14,7 +14,7 @@ namespace Straznik
 {
     public sealed class MainForm : Form
     {
-        private readonly TabControl tabs = new TabControl();
+        private readonly Pages tabs = new Pages();
         private readonly ListView apps = new ListView(), live = new ListView(), blocked = new ListView(), events = new ListView();
         private readonly TextBox details = new TextBox();
         private readonly Label status = new Label(), liveInfo = new Label(), guardInfo = new Label();
@@ -56,6 +56,8 @@ namespace Straznik
         private Form review;
         private DateTime counted = DateTime.Now;
         private bool scanning, filling, refreshing, reading;
+        private Duty duty;            // the new look, null where it does not work
+        private readonly CheckBox chkCat = new CheckBox();
 
         // The list is loaded and nothing is being scanned.
         public bool Ready { get { return list.Count > 0 && !scanning && !refreshing && !reading; } }
@@ -72,7 +74,7 @@ namespace Straznik
             ClientSize = new Size(1000, 660);
             MinimumSize = new Size(780, 480);
             StartPosition = FormStartPosition.CenterScreen;
-            Icon = SystemIcons.Shield;
+            Icon = Look.Icon(SystemInformation.IconSize);
 
             tabs.Dock = DockStyle.Fill;
             tabs.TabPages.Add(AppsPage());
@@ -88,13 +90,15 @@ namespace Straznik
             Controls.Add(tabs);
             Controls.Add(status);
 
-            tray.Icon = SystemIcons.Shield; tray.Text = "Straznik"; tray.Visible = true;
+            tray.Icon = Look.Icon(SystemInformation.SmallIconSize); tray.Text = "Straznik"; tray.Visible = true;
             tray.DoubleClick += delegate { ShowAgain(); };
             tray.BalloonTipClicked += delegate { ShowAgain(); };
             tray.ContextMenuStrip = new ContextMenuStrip();
             tray.ContextMenuStrip.Items.Add(L.T("Show window"), null, delegate { ShowAgain(); });
             tray.ContextMenuStrip.Items.Add(L.T("Quit Straznik"), null, delegate { Close(); });
-            Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); };
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); else PlaceDuty(); };
+            tabs.SelectedIndexChanged += delegate { if (duty != null && duty.Tab >= 0 && duty.Tab != tabs.SelectedIndex) Go(tabs.SelectedIndex); };
+            if (!startHidden) Draw();
 
             timer.Interval = 5 * 60 * 1000;
             timer.Tick += delegate { RefreshApps(true); };
@@ -106,6 +110,7 @@ namespace Straznik
                 int m = (int)(DateTime.Now - counted).TotalMinutes;
                 if (guard != null && m >= 10) { counted = DateTime.Now; History.Ran(Math.Min(m, 15)); ShowTotals(); }      // longer means the computer was asleep
                 if (guard != null) Review();
+                ShowDuty();
             };
             Load += delegate { Begin(); };
             FormClosing += OnClosingWindow;
@@ -118,6 +123,7 @@ namespace Straznik
                 StopSensors();
                 foreach (Action no in lures.Values.ToArray()) no();          // a program waiting for an answer must not stay behind
                 if (lure != null) lure.Dispose();
+                if (duty != null) duty.Dispose();
                 tray.Dispose();
             };
         }
@@ -133,14 +139,15 @@ namespace Straznik
             if (start.Length == 0 && !File.Exists(WelcomeFile) && Visible) WelcomeWindow().Show(this);
             bool auto = start == "--tray" || (Straznik.Setup.RunningInstalled && admin);
             if (auto || start == "--guard") StartGuard();
-            if (start == "--guard") tabs.SelectedIndex = 1;
-            if (start == "--permissions") tabs.SelectedIndex = 2;
-            if (start == "--windows") tabs.SelectedIndex = 3;
-            if (start == "--sensors") { tabs.SelectedIndex = 4; Trust.Set("Sensors", 1); }
-            if (start == "--live") { tabs.SelectedIndex = 5; StartLive(); }
+            if (start == "--guard") Go(1);
+            if (start == "--permissions") Go(2);
+            if (start == "--windows") Go(3);
+            if (start == "--sensors") { Go(4); Trust.Set("Sensors", 1); }
+            if (start == "--live") { Go(5); StartLive(); }
             if (start != "--shot" && Release.Remind(Release.Built(), DateTime.UtcNow)) { string old = L.T("This version is more than three months old. Settings > Check for a new version opens the page with the newest one."); status.Text = old; Alert("Straznik", old); }
             if (admin && start != "--shot") SetSensors(Trust.Get("Sensors", 0));
             if (start != "--shot") StartLure();
+            ShowDuty();
         }
 
         // Started by Windows at logon: stay in the notification area.
@@ -177,8 +184,148 @@ namespace Straznik
             catch (System.Runtime.InteropServices.ExternalException) { }        // another program is using the clipboard
         }
 
-        public void SelectTab(int i) { tabs.SelectedIndex = i; if (i == 0 && apps.Items.Count > 0) apps.Items[0].Selected = true; }
-        private void ShowAgain() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+        public void SelectTab(int i) { Go(i); if (i == 0 && apps.Items.Count > 0) apps.Items[0].Selected = true; }
+        private void ShowAgain() { Draw(); ShowDuty(); Show(); WindowState = FormWindowState.Normal; Activate(); }
+
+        // ---- the new look: a header and the screen "On duty" over the older pages ----
+        // The tabs are hidden, because the header has them.
+        private sealed class Pages : TabControl
+        {
+            public bool Bare;
+            protected override void WndProc(ref Message m) { if (Bare && m.Msg == 0x1328) m.Result = (IntPtr)1; else base.WndProc(ref m); }       // TCM_ADJUSTRECT: the page takes the whole area
+        }
+
+        private void Draw()
+        {
+            if (duty != null || Look.Broken) return;
+            try
+            {
+                Duty d = new Duty(new Duty.Place[] { new Duty.Place(L.T("Apps"), 0, 2, 6), new Duty.Place(L.T("Events"), 1, 4, 5), new Duty.Place(L.T("Settings"), 7, 3) }, delegate(int i) { return tabs.TabPages[i].Text; }, Go, start == "--shot");
+                Controls.Add(d.Host); duty = d;
+            }
+            catch (Exception) { Look.Broken = true; return; }           // the older window has everything
+            tabs.Bare = true; Look.Dress(tabs); if (!SystemInformation.HighContrast) status.BackColor = Color.White; PlaceDuty();
+        }
+
+        private void Redraw()
+        {
+            if (duty == null) return;
+            int at = duty.Tab; Controls.Remove(duty.Host); duty.Dispose(); duty = null; Draw(); if (at >= 0) Go(at); ShowDuty();
+        }
+
+        // tab: one of the older pages, -1: the screen "On duty".
+        private void Go(int tab)
+        {
+            if (duty != null) duty.Open(tab);
+            if (tab >= 0) tabs.SelectedIndex = tab;
+            PlaceDuty(); ShowDuty();
+        }
+
+        private void PlaceDuty()
+        {
+            if (duty == null) return;
+            bool home = duty.Tab < 0; Control h = duty.Host;
+            tabs.Visible = !home;
+            if (home) { h.Dock = DockStyle.Fill; h.BringToFront(); return; }
+            double scale; using (Graphics g = CreateGraphics()) scale = g.DpiX / 96;
+            h.Dock = DockStyle.Top; h.Height = duty.Height(ClientSize.Width, scale); h.SendToBack();
+        }
+
+        internal Duty Drawn { get { return duty; } }
+
+        private void ShowDuty() { if (duty != null && (Visible || start == "--shot")) duty.Show(Now()); }
+
+        // What the screen "On duty" says. The most important thing first.
+        internal DutyScene Now()
+        {
+            DutyScene s = new DutyScene(); bool on = guard != null || pretend; int sensorMode = pretend ? 1 : admin ? Trust.Get("Sensors", 0) : 0;
+            Incident held = events.Items.Cast<ListViewItem>().Select(v => (Incident)v.Tag).FirstOrDefault(i => i.Frozen);
+            List<SensorAsk> uses = sensors.Items.Cast<ListViewItem>().Select(v => (SensorAsk)v.Tag).ToList();
+            SensorAsk asks = uses.FirstOrDefault(a => a.State == AskState.Asking), used = uses.FirstOrDefault(a => a.State == AskState.Allowed);
+            if (held != null)
+            {
+                s.Mood = Mood.Alarm; s.Held = Held.Program; s.Name = held.Program.File; s.Head = L.F("I am holding {0}", held.Program.File); s.Text = Plain.What(held) + " " + L.T("It is paused, so there is no hurry.");
+                s.Choices.Add(new Choice(L.T("End program"), delegate { if (!TooSoon) End(held); }, true, false)); s.Choices.Add(new Choice(L.T("Open report"), delegate { Open(held); }));
+                s.Choices.Add(new Choice(Trust.CanTrust(held.Program) ? L.T("Restore and trust") : L.T("Restore once"), delegate { if (!TooSoon) Restore(held); }));
+            }
+            else if (lures.Count > 0)
+            {
+                s.Mood = Mood.Alarm; s.Held = Held.Paper; s.Head = L.T("A command is waiting for your decision"); s.Text = L.T("Somebody wants you to run it on this computer. The question is in a separate window.");
+                s.Choices.Add(new Choice(L.T("Show the question"), delegate { Form f = lures.Keys.FirstOrDefault(); if (f != null) f.Activate(); }, true, false));
+            }
+            else if (asks != null)
+            {
+                s.Mood = Mood.Ask; s.Held = asks.Use.Camera ? Held.Camera : Held.Microphone; s.Head = L.F(asks.Use.Camera ? "{0} wants to use the camera" : "{0} wants to use the microphone", asks.Name);
+                s.Text = L.T(asks.Frozen ? "The program is paused until you decide." : "This is a part of Windows or a protected program, so it was not paused.");
+                s.Choices.Add(new Choice(L.T("Allow this time"), delegate { if (!TooSoon) Answer(asks, true); })); s.Choices.Add(new Choice(L.T("Deny"), delegate { if (!TooSoon) Answer(asks, false); }, true, false));
+            }
+            else if (used != null)
+            {
+                s.Mood = Mood.Calm; s.Held = used.Use.Camera ? Held.Camera : Held.Microphone; s.Open = true; s.Head = L.F(used.Use.Camera ? "{0} can see you now" : "{0} can hear you now", used.Name);
+                s.Text = L.T("You agreed to this. When it ends, the next use needs your consent again."); s.Choices.Add(new Choice(L.T(used.Use.Camera ? "Take the camera away" : "Take the microphone away"), delegate { if (!TooSoon) Answer(used, false); }));
+            }
+            else if (!on)
+            {
+                s.Held = sensorMode == 0 ? Held.Nothing : Held.Camera; s.Head = L.T("File protection is off");
+                s.Text = L.T(sensorMode == 0 ? "Nobody watches which programs read your passwords and documents. I still look after the clipboard." : "Nobody watches which programs read your passwords and documents. I still look after the clipboard, the camera and the microphone.");
+                s.Choices.Add(new Choice(L.T("Turn on protection"), delegate { StartGuard(); ShowDuty(); }, true, false));
+            }
+            else if (guardInfo.Text.StartsWith("!")) { s.Mood = Mood.Ask; s.Held = sensorMode == 0 ? Held.Nothing : Held.Camera; s.Head = L.T("Protection has a problem"); s.Text = guardInfo.Text.Substring(2); }
+            else
+            {
+                s.Mood = Mood.Calm; s.Held = sensorMode == 0 ? Held.Nothing : Held.Camera; s.Head = L.T("All quiet");
+                s.Text = L.T("Nothing is waiting for your decision.") + " " + L.T(mode == Reaction.Freeze ? "A program that is a high risk will be stopped at once." : mode == Reaction.Observe ? "This is the week of observation: I only note what I would stop." : "I only warn, because that is what you chose.");
+            }
+
+            DateTime day = DateTime.Now.Date; int odd = events.Items.Cast<ListViewItem>().Count(v => ((Incident)v.Tag).When.Date == day && ((Incident)v.Tag).Risk != Risk.None && ((Incident)v.Tag).Program.Path.Length > 0);
+            string free = L.T("Not guarded. Windows decides."), off = L.T("Turned off completely.");
+            SensorAsk seen = uses.FirstOrDefault(a => a.State == AskState.Allowed && a.Use.Camera), heard = uses.FirstOrDefault(a => a.State == AskState.Allowed && !a.Use.Camera);
+            s.Guarded.Add(Entry("camera", L.T("Camera"), sensorMode == 0 ? free : sensorMode == 2 ? off : seen != null ? L.F("{0} uses it with your consent.", seen.Name) : L.T("Guarded. Every program has to ask."), 4));
+            s.Guarded.Add(Entry("microphone", L.T("Microphone"), sensorMode == 0 ? free : sensorMode == 2 ? off : heard != null ? L.F("{0} uses it with your consent.", heard.Name) : L.T("Muted. Every program has to ask."), 4));
+            s.Guarded.Add(Entry("files", L.T("Passwords and documents"), !on ? L.T("Not guarded. Protection is off.") : odd == 0 ? L.T("Nobody reached for them in a suspicious way today.") : L.F("Suspicious events today: {0}.", odd), 1));
+            s.Guarded.Add(Entry("clipboard", L.T("Clipboard"), L.T("I look for commands from fake CAPTCHA pages and swapped account numbers."), 1));
+
+            List<KeyValuePair<DateTime, Line>> today = new List<KeyValuePair<DateTime, Line>>();
+            foreach (ListViewItem v in events.Items) { Incident i = (Incident)v.Tag; if (i.When.Date == day) today.Add(new KeyValuePair<DateTime, Line>(i.When, Happened(i.When, v.SubItems[3].Text, v.SubItems[4].Text.Length == 0 ? i.Program.File : v.SubItems[3].Text.StartsWith(i.Program.File) ? v.SubItems[4].Text : i.Program.File + ", " + v.SubItems[4].Text, events, v, 1))); }
+            foreach (ListViewItem v in sensors.Items) { SensorAsk a = (SensorAsk)v.Tag; if (a.Asked.Date == day) today.Add(new KeyValuePair<DateTime, Line>(a.Asked, Happened(a.Asked, L.F(a.Use.Camera ? "{0} wanted to use the camera" : "{0} wanted to use the microphone", a.Name), v.SubItems[3].Text, sensors, v, 4))); }
+            s.Today.AddRange(today.OrderByDescending(x => x.Key).Take(5).Select(x => x.Value));
+            if (today.Count > 5) s.Today.Add(Entry(null, L.F("And {0} more", today.Count - 5), "", 1));
+            if (today.Count == 0) { Line none = new Line(); none.Title = L.T("Nothing happened"); none.Text = L.T("Everything I notice will be here."); s.Today.Add(none); }
+            s.Totals = totals.Text;
+            return s;
+        }
+
+        // For pictures and tests: protection that seems to be on and events with made-up names, so that no picture shows what is on this computer.
+        private bool pretend;
+        internal void Pretend(string what)
+        {
+            pretend = what != "off"; events.Items.Clear(); sensors.Items.Clear(); totals.Text = ""; DateTime now = DateTime.Now;
+            Incident i = new Incident(); i.When = now.Date.AddHours(9); i.Program = new ProgramFacts(); i.Program.File = "Notes"; i.Program.Path = "";
+            ListViewItem v = new ListViewItem(new string[] { "09:00:00", "Notes", L.T("information"), L.F("New in autostart ({0}): {1}", L.T("startup entry"), @"C:\x\notes.exe"), "" }); v.Tag = i; events.Items.Add(v);
+            if (what == "camera" || what == "uses")
+            {
+                SensorAsk a = new SensorAsk(); a.Use = new SensorUse(); a.Use.App = @"C:\x\Meeting.exe"; a.Use.Camera = true; a.Frozen = true; a.Asked = now; a.State = what == "uses" ? AskState.Allowed : AskState.Asking; a.Pids = new List<int>();
+                v = new ListViewItem(new string[] { now.ToString("HH:mm:ss"), a.Name, L.T("camera"), Decision(a), "", "" }); v.Tag = a; sensors.Items.Add(v);
+            }
+            if (what == "frozen") { i = Thief(); v = new ListViewItem(new string[] { now.ToString("HH:mm:ss"), i.Program.File, L.T("high") + " (100)", Plain.What(i), L.T("frozen") }); v.Tag = i; events.Items.Insert(0, v); }
+            Go(-1);
+        }
+
+        internal static Incident Thief()
+        {
+            Incident i = new Incident(); i.When = DateTime.Now; i.Risk = Risk.Block; i.Score = 100; i.Frozen = true; i.Sent = 4096; i.Kinds.Add(Kind.Browser);
+            i.Program = new ProgramFacts(); i.Program.File = "backup.exe"; i.Program.Path = @"C:\Users\x\Downloads\backup.exe"; i.Program.Signature = "";
+            return i;
+        }
+
+        private Line Entry(string icon, string title, string text, int tab) { Line l = new Line(); l.Icon = icon; l.Title = title; l.Text = text; l.Go = delegate { Go(tab); }; return l; }
+
+        private Line Happened(DateTime when, string title, string text, ListView from, ListViewItem item, int tab)
+        {
+            Line l = new Line(); l.Time = when.ToString("HH:mm"); l.Title = title; l.Text = text;
+            l.Go = delegate { Go(tab); if (item.ListView == null) return; from.SelectedItems.Clear(); item.Selected = true; item.EnsureVisible(); from.Focus(); };
+            return l;
+        }
 
         private static Button Setup(Button b, string text, EventHandler click)
         {
@@ -531,6 +678,8 @@ namespace Straznik
             cmbLang.DropDownStyle = ComboBoxStyle.DropDownList; cmbLang.Width = 130; cmbLang.Margin = new Padding(8, 8, 8, 0);
             cmbLang.Items.AddRange(new object[] { "English", "Polski" }); cmbLang.SelectedIndex = L.Current == "pl" ? 1 : 0;
             cmbLang.SelectionChangeCommitted += delegate { L.Save(cmbLang.SelectedIndex == 1 ? "pl" : "en"); status.Text = L.T("The language changes after Straznik is restarted."); };
+            chkCat.Text = L.T("Show the cat"); chkCat.AutoSize = true; chkCat.Margin = new Padding(12, 11, 8, 0); chkCat.Checked = Look.Cat;
+            chkCat.CheckedChanged += delegate { try { Look.Cat = chkCat.Checked; } catch (IOException) { } catch (UnauthorizedAccessException) { } Redraw(); };
             p.Controls.Add(trusted);
             p.Controls.Add(Bar(Setup(btnProblem, L.T("Report a problem"), delegate { ShowProblem(); }), Setup(btnForget, L.T("Delete what was recorded about apps"), delegate { activity.Forget(); ShowDetails(); status.Text = L.T("Deleted."); }), Setup(btnUntrust, L.T("Stop trusting"), delegate
             {
@@ -538,7 +687,7 @@ namespace Straznik
                 Trust.Remove((string)trusted.SelectedItems[0].Tag); ShowTrusted();
             })));
             p.Controls.Add(Bar(Setup(btnInstall, Straznik.Setup.Installed ? L.T("Update the installed copy") : L.T("Install and start with Windows"), delegate { InstallNow(); }),
-                Setup(btnRemove, L.T("Uninstall"), delegate { UninstallNow(); }), Setup(btnNew, L.T("Check for a new version"), delegate { Sys.OpenAsUser(Release.Page); }), cmbLang, installInfo));
+                Setup(btnRemove, L.T("Uninstall"), delegate { UninstallNow(); }), Setup(btnNew, L.T("Check for a new version"), delegate { Sys.OpenAsUser(Release.Page); }), cmbLang, chkCat, installInfo));
             btnInstall.Enabled = !Straznik.Setup.RunningInstalled; btnRemove.Enabled = Straznik.Setup.Installed; btnUntrust.Enabled = admin;
             DateTime built = Release.Built();
             p.Controls.Add(Note(L.F("Version {0}, built on {1}. Straznik does not connect to the internet, so it cannot tell you about a new version. The button opens the page in your browser.", Application.ProductVersion, built == DateTime.MinValue ? "?" : built.ToLocalTime().ToString("yyyy-MM-dd"))));
@@ -734,6 +883,7 @@ namespace Straznik
                 Incident i = new Incident(); i.When = DateTime.Now; i.Program = new ProgramFacts(); i.Program.File = c[1]; i.Program.Path = ""; v.Tag = i; v.ToolTipText = c[2];
                 events.Items.Insert(0, v);
             }
+            ShowDuty();
             string[] f = added[0].Split('\t');
             Alert(L.F("New in autostart: {0}", added.Count), L.T(f[0]) + ": " + f[1] + " " + f[2]);
         }
@@ -760,7 +910,7 @@ namespace Straznik
                 guard = g; counted = DateTime.Now;
                 if (mode == Reaction.Observe && Trust.ObserveSince == 0) SetMode(Reaction.Observe);
                 if (chkDecoys.Checked) Decoys.Place();
-                btnGuard.Text = L.T("Turn off protection"); guardInfo.Text = L.T("Protection is on.");
+                btnGuard.Text = L.T("Turn off protection"); guardInfo.Text = L.T("Protection is on."); ShowDuty();
             }
             catch (Win32Exception ex) { guardInfo.Text = L.F("Protection could not be turned on: {0}", ex.Message); }
         }
@@ -768,7 +918,7 @@ namespace Straznik
         private void StopGuard()
         {
             guard.Dispose(); guard = null; activity.Save();
-            btnGuard.Text = L.T("Turn on protection"); guardInfo.Text = L.T("Protection is off.");
+            btnGuard.Text = L.T("Turn on protection"); guardInfo.Text = L.T("Protection is off."); ShowDuty();
         }
 
         private void OnIncident(Incident i)      // called from the guard thread: react first, inform later
@@ -787,7 +937,7 @@ namespace Straznik
                 events.Items.Insert(0, v);
                 Alert(L.F(i.Frozen ? "Frozen: {0}" : i.Risk == Risk.Block ? "High risk: {0}" : "Warning: {0}", i.Program.File), main + " " + Plain.Step(i));
                 if (i.Frozen) Ask(i);
-                ShowTotals();
+                ShowTotals(); ShowDuty();
             });
             Run(delegate { AskDefender(i); }, null);
         }
@@ -848,22 +998,20 @@ namespace Straznik
             events.Items.Insert(0, v);
         }
 
-        private void Ask(Incident i)
+        internal Form Ask(Incident i)
         {
-            Form f = new Form();
-            f.Text = L.T("Straznik froze a program"); f.Icon = Icon; f.Font = Font; f.TopMost = true; f.StartPosition = FormStartPosition.CenterScreen;
-            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(620, 330);
-            Label l = new Label();
-            l.Dock = DockStyle.Fill; l.Padding = new Padding(16);
-            l.Text = Plain.What(i) + "\r\n\r\n" + Plain.Means(i) + "\r\n\r\n" + L.F("What to do now: {0}", Plain.Step(i)) + "\r\n\r\n" + L.F("The program is paused. File: {0}", i.Program.Path);
-            FlowLayoutPanel bar = Bar(
-                Setup(new Button(), L.T("End program"), delegate { End(i); f.Close(); }),
-                Setup(new Button(), L.T("Keep frozen"), delegate { f.Close(); }),
-                Setup(new Button(), Trust.CanTrust(i.Program) ? L.T("Restore and trust") : L.T("Restore once"), delegate { if (Restore(i)) f.Close(); }),
-                Setup(new Button(), L.T("Open report"), delegate { Open(i); }));
-            bar.Dock = DockStyle.Bottom;
-            f.Controls.Add(l); f.Controls.Add(bar);
-            f.Show();
+            Form f = new Form(); f.Text = L.T("Straznik froze a program"); f.Icon = Icon; f.Font = Font;
+            Scene s = new Scene(); s.Mood = Mood.Alarm; s.Held = Held.Program; s.Name = i.Program.File; s.Head = Plain.What(i);
+            s.Text = Plain.Means(i) + "\r\n\r\n" + L.F("What to do now: {0}", Plain.Step(i)) + "\r\n\r\n" + L.F("The program is paused. File: {0}", i.Program.Path);
+            // No button gets the keyboard: an Enter meant for something else does nothing.
+            s.Choices.Add(new Choice(L.T("End program"), delegate { if (TooSoon) return; End(i); f.Close(); }, true, false));
+            s.Choices.Add(new Choice(L.T("Keep frozen"), delegate { if (TooSoon) return; f.Close(); }));
+            s.Choices.Add(new Choice(Trust.CanTrust(i.Program) ? L.T("Restore and trust") : L.T("Restore once"), delegate { if (TooSoon) return; if (Restore(i)) f.Close(); }));
+            s.Choices.Add(new Choice(L.T("Open report"), delegate { if (!TooSoon) Open(i); }));
+            Sheet.Fill(f, s);
+            f.FormClosed += delegate { questionsChanged = Environment.TickCount; };
+            questionsChanged = Environment.TickCount; f.Show();
+            return f;
         }
 
         private Incident SelectedIncident()
@@ -875,6 +1023,7 @@ namespace Straznik
         private void SetStatus(Incident i, string text)
         {
             foreach (ListViewItem v in events.Items) if (v.Tag == i) v.SubItems[4].Text = text;
+            ShowDuty();
         }
 
         private bool Restore(Incident i)
@@ -944,7 +1093,7 @@ namespace Straznik
         private void OnClosingWindow(object sender, FormClosingEventArgs e)
         {
             List<Incident> frozen = events.Items.Cast<ListViewItem>().Select(v => (Incident)v.Tag).Where(i => i.Frozen).ToList();
-            if (frozen.Count == 0 || e.CloseReason == CloseReason.WindowsShutDown) return;
+            if (frozen.Count == 0 || pretend || e.CloseReason == CloseReason.WindowsShutDown) return;
             DialogResult r = MessageBox.Show(this, L.F("Frozen programs: {0}.\n\nYes: end them.\nNo: let them continue without protection.\nCancel: keep Straznik open.", string.Join(", ", frozen.Select(i => i.Program.File).Distinct().ToArray())),
                 "Straznik", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
             if (r == DialogResult.Cancel) { e.Cancel = true; return; }
@@ -967,15 +1116,13 @@ namespace Straznik
             if (c.Pid == 0 && taken != null) { taken.Activate(); return taken; }           // a page that copies again and again gets one window
             if (taken != null) { Form old = taken; lures[old](); old.Close(); }                       // it runs already, so the older question is answered
             bool runs = c.Pid != 0, answered = false; string from = c.From == null ? L.T("a program") : Path.GetFileName(c.From);
-            Form f = new Form(); f.Text = L.T("Stop: somebody wants you to run a command on this computer"); f.Icon = Icon; f.Font = Font; f.TopMost = true; f.StartPosition = FormStartPosition.CenterScreen;
-            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(680, 430);
-            Label l = new Label(); l.Dock = DockStyle.Fill; l.Padding = new Padding(16, 14, 16, 4);
-            l.Text = (runs ? L.F(c.Frozen ? "{0} was started with a command copied from {1}. Straznik paused it." : "{0} was started with a command copied from {1}. Straznik could not pause it.", Path.GetFileName(c.Path), from)
+            Form f = new Form(); f.Text = L.T("Stop: somebody wants you to run a command on this computer"); f.Icon = Icon; f.Font = Font;
+            Scene s = new Scene(); s.Mood = Mood.Alarm; s.Held = Held.Paper; s.Head = f.Text;
+            s.Text = (runs ? L.F(c.Frozen ? "{0} was started with a command copied from {1}. Straznik paused it." : "{0} was started with a command copied from {1}. Straznik could not pause it.", Path.GetFileName(c.Path), from)
                     : L.F(c.Taken ? "The command below was copied from {0} and was about to be pasted where it runs. Straznik took it off the clipboard." : "The command below was copied from {0} and is about to be pasted where it runs.", from))
                 + (c.Site == null ? "" : " " + L.F("The page: {0}.", c.Site)) + "\r\n\r\n" + L.T("A real CAPTCHA, browser update or repair page never asks you to press Windows+R or to paste a command. This is a common way of stealing passwords.")
                 + "\r\n\r\n" + string.Join("\r\n", c.What.Why.Select(x => "\u2022 " + L.T(x)).ToArray());
-            TextBox box = new TextBox(); box.Multiline = true; box.ReadOnly = true; box.WordWrap = true; box.ScrollBars = ScrollBars.Vertical; box.Dock = DockStyle.Bottom; box.Height = 96; box.Font = new Font(FontFamily.GenericMonospace, 9);
-            box.Text = System.Text.RegularExpressions.Regex.Replace(c.Text.Length > 3000 ? c.Text.Substring(0, 3000) + "..." : c.Text, @"\s{3,}", "   "); box.TabStop = false;
+            s.Code = System.Text.RegularExpressions.Regex.Replace(c.Text.Length > 3000 ? c.Text.Substring(0, 3000) + "..." : c.Text, @"\s{3,}", "   ");
             Action<bool> say = delegate(bool allow)
             {
                 if (answered) return; answered = true;
@@ -983,15 +1130,13 @@ namespace Straznik
                 if (!allow) LureGuard.Deny(c); else if (lure != null) lure.Allow(c);
                 NoteLure(c, from, allow ? L.N("allowed by you") : runs ? "ended" : L.N("taken off the clipboard"));
             };
-            Button no = Setup(new Button(), L.T(runs ? "End it" : "Keep it away"), delegate { if (TooSoon) return; say(false); f.Close(); });
-            FlowLayoutPanel bar = Bar(no, Setup(new Button(), L.T(runs ? "Let it run, I trust it" : "Give it back, I trust it"), delegate { if (TooSoon) return; say(true); f.Close(); }));
-            bar.Dock = DockStyle.Bottom;
-            f.Controls.Add(l); f.Controls.Add(box); f.Controls.Add(bar); f.ActiveControl = no;
-            f.ClientSize = new Size(680, l.GetPreferredSize(new Size(680, 0)).Height + box.Height + bar.GetPreferredSize(new Size(680, 0)).Height + 8);
-            f.FormClosing += delegate(object s, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && !answered && TooSoon) e.Cancel = true; };
-            f.FormClosed += delegate { lures.Remove(f); if (taken == f) taken = null; questionsChanged = Environment.TickCount; say(false); };           // closing the window, or Straznik, means no
+            s.Choices.Add(new Choice(L.T(runs ? "End it" : "Keep it away"), delegate { if (TooSoon) return; say(false); f.Close(); }, true, true));
+            s.Choices.Add(new Choice(L.T(runs ? "Let it run, I trust it" : "Give it back, I trust it"), delegate { if (TooSoon) return; say(true); f.Close(); }));
+            Sheet.Fill(f, s);
+            f.FormClosing += delegate(object o, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && !answered && TooSoon) e.Cancel = true; };
+            f.FormClosed += delegate { lures.Remove(f); if (taken == f) taken = null; questionsChanged = Environment.TickCount; say(false); ShowDuty(); };           // closing the window, or Straznik, means no
             lures[f] = delegate { say(false); }; if (!runs) taken = f;
-            questionsChanged = Environment.TickCount; f.Show();
+            questionsChanged = Environment.TickCount; f.Show(); ShowDuty();
             return f;
         }
 
@@ -1004,7 +1149,7 @@ namespace Straznik
             i.Program.Path = "";                              // so that no button of this list trusts, ends or blocks the browser or PowerShell because of one command
             string main = c.Site == null ? L.F("A command copied from {0} was about to run.", from) : L.F("A command copied from {0} ({1}) was about to run.", from, c.Site);
             ListViewItem v = new ListViewItem(new string[] { i.When.ToString("HH:mm:ss"), i.Program.File, L.T("high") + " (100)", main, L.T(result) }); v.Tag = i; v.ToolTipText = c.Path ?? c.From ?? ""; v.ForeColor = Color.Firebrick;
-            events.Items.Insert(0, v);
+            events.Items.Insert(0, v); ShowDuty();
             if (start == "--shot") return;
             try { History.Add(i, result, main); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -1033,7 +1178,7 @@ namespace Straznik
             watch = new SensorWatch(hives, Consent.Store, live, new RealHands(hives, Consent.Store, live, delegate { Ui(MicTampered); }), delegate(SensorAsk a) { Ui(delegate { OnSensor(a); }); });
             watch.Ready = delegate(LiveUses l) { if (!l.Camera || !l.Microphone) Ui(delegate { sensorInfo.Text = L.T("This Windows does not report every use directly, so a program may be stopped late or not at all. To be sure, turn the devices off."); }); };
             watch.Start();
-            sensorInfo.Text = L.T("The microphone is muted. Straznik is watching both devices.");
+            sensorInfo.Text = L.T("The microphone is muted. Straznik is watching both devices."); ShowDuty();
         }
 
         private void StopSensors()
@@ -1076,6 +1221,7 @@ namespace Straznik
             Form f;
             if (a.State == AskState.Asking) questions[a] = Question(a);
             else if (questions.TryGetValue(a, out f)) { questions.Remove(a); f.Close(); }
+            ShowDuty();
             if (a.State == AskState.Denied && a.Quiet) Alert(L.F("Denied again: {0}", a.Name), L.T("The program tried again within a minute of your refusal."));
         }
 
@@ -1088,21 +1234,18 @@ namespace Straznik
         internal Form Question(SensorAsk a)
         {
             string path = a.Pids.Select(p => Sys.PathOf(p)).FirstOrDefault(p => p != null);
-            Form f = new Form();
-            f.Text = L.T(a.Use.Camera ? "Camera: allow?" : "Microphone: allow?"); f.Icon = Icon; f.Font = Font; f.TopMost = true; f.StartPosition = FormStartPosition.CenterScreen;
-            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(560, 250);
-            Label l = new Label(); l.Dock = DockStyle.Fill; l.Padding = new Padding(16);
-            string text = L.F(a.Use.Camera ? "{0} wants to use the camera." : "{0} wants to use the microphone.", a.Name) + "\r\n\r\n" + (path ?? a.Use.App) + "\r\n" + L.T("Signature") + ": " + Sys.Signature(path)
-                + "\r\n\r\n" + L.T(a.Frozen ? "The program is paused until you decide." : "This is a part of Windows or a protected program, so it was not paused.");
-            Button no = Setup(new Button(), L.T("Deny"), delegate { if (!TooSoon) Answer(a, false); });
-            FlowLayoutPanel bar = Bar(Setup(new Button(), L.T("Allow this time"), delegate { if (!TooSoon) Answer(a, true); }), no,
-                Setup(new Button(), L.T("End program"), delegate { if (TooSoon) return; foreach (int p in a.Pids) { string x = Sys.PathOf(p); if (x != null) Blocker.Kill(p, x); } Answer(a, false); }));
-            bar.Dock = DockStyle.Bottom;
-            f.Controls.Add(l); f.Controls.Add(bar); f.ActiveControl = no;        // an accidental Enter means no
+            Form f = new Form(); f.Text = L.T(a.Use.Camera ? "Camera: allow?" : "Microphone: allow?"); f.Icon = Icon; f.Font = Font;
+            Scene s = new Scene(); s.Later = true; s.Mood = Mood.Ask; s.Held = a.Use.Camera ? Held.Camera : Held.Microphone;
+            s.Head = L.F(a.Use.Camera ? "{0} wants to use the camera." : "{0} wants to use the microphone.", a.Name);
+            s.Text = (path ?? a.Use.App) + "\r\n" + Plain.Signed(Sys.Signature(path)) + "\r\n\r\n" + L.T(a.Frozen ? "The program is paused until you decide." : "This is a part of Windows or a protected program, so it was not paused.");
+            s.Choices.Add(new Choice(L.T("Allow this time"), delegate { if (!TooSoon) Answer(a, true); }));
+            s.Choices.Add(new Choice(L.T("Deny"), delegate { if (!TooSoon) Answer(a, false); }, true, true));         // an accidental Enter means no
+            s.Choices.Add(new Choice(L.T("End program"), delegate { if (TooSoon) return; foreach (int p in a.Pids) { string x = Sys.PathOf(p); if (x != null) Blocker.Kill(p, x); } Answer(a, false); }));
+            Action<string> note = Sheet.Fill(f, s);
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer(); t.Interval = 500;
-            t.Tick += delegate { l.Text = text + "\r\n\r\n" + L.F("Without an answer it will be denied in {0} s.", Math.Max(0, SensorGate.AskSeconds - (int)(DateTime.Now - a.Asked).TotalSeconds)); };
-            l.Text = text; t.Start();
-            f.FormClosing += delegate(object s, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && a.State == AskState.Asking && TooSoon) e.Cancel = true; };
+            Action left = delegate { note(L.F("Without an answer it will be denied in {0} s.", Math.Max(0, SensorGate.AskSeconds - (int)(DateTime.Now - a.Asked).TotalSeconds))); };
+            t.Tick += delegate { left(); }; left(); t.Start();
+            f.FormClosing += delegate(object o, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && a.State == AskState.Asking && TooSoon) e.Cancel = true; };
             f.FormClosed += delegate { t.Dispose(); questionsChanged = Environment.TickCount; if (a.State == AskState.Asking) Answer(a, false); };
             questionsChanged = Environment.TickCount; f.Show();
             return f;

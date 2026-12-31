@@ -15,6 +15,9 @@ namespace Straznik
         private static bool Sent(Incident i) { return i.Sent >= 1024; }
         private static bool ManyChanged(Incident i) { return i.Changed.Count >= GuardEngine.MassFiles; }
 
+        // signature: what Sys.Signature returned.
+        public static string Signed(string signature) { return signature != null && signature.StartsWith("valid: ") ? L.F("Signed by {0}.", signature.Substring(7)) : L.T("Without a valid signature."); }
+
         public static string What(Incident i)
         {
             string p = i.Program.File, size = GuardEngine.Size(i.Sent);
