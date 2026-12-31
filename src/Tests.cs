@@ -829,6 +829,17 @@ namespace Straznik
             ProgramFacts plain = Prog("7z.exe", false, false), risky = Prog("setup.exe", false, true), signed = Prog("photo.exe", true, false);
             Action<GuardEngine> read = delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Tick(T0.AddSeconds(20)); };
             Action<GuardEngine> convert = delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); for (int i = 0; i < 60; i++) e.Change(7, Home + @"Pictures\p" + i + ".jpg", T0.AddSeconds(i * 0.1)); e.Tick(T0.AddSeconds(20)); };
+            Func<int, int, List<Incident>> unpack = delegate(int by, int sent)        // one process packs 100 documents, another one of the same program opens the archive
+            {
+                return Play(plain, false, null, delegate(GuardEngine e)
+                {
+                    for (int i = 0; i < 100; i++) Touch(e, Home + @"Documents\f" + i + ".pdf", i * 0.1);
+                    e.Wrote(7, Home + @"AppData\Local\Temp\docs.7z", T0.AddSeconds(11)); e.ReadCopy(by, Home + @"AppData\Local\Temp\docs.7z", T0.AddSeconds(12));
+                    e.Send(by, sent, "203.0.113.5", T0.AddSeconds(13)); e.Tick(T0.AddSeconds(14));
+                });
+            };
+            Check("quiet: unpacking an archive raises nothing, also when the program sends a little", unpack(9, 0).Count == 0 && unpack(9, 1500).Count == 0);
+            Check("archive: sending a good part of it is reported", unpack(9, 90000).Any(i => i.Pid == 9));
             Check("quiet: an unsigned archiver packing documents raises nothing", Play(plain, false, null, read).Count == 0);
             Check("quiet: the same from Downloads is a warning, not a freeze", Top(Play(risky, false, null, read)) == Risk.Warning && Top(Play(risky, false, null, convert)) == Risk.Warning);
             Check("quiet: an unsigned converter changing 60 photos gets a warning, a signed one nothing", Top(Play(plain, false, null, convert)) == Risk.Warning && Play(signed, false, null, convert).Count == 0);

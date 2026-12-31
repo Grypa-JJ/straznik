@@ -151,6 +151,10 @@ The File protection tab also counts warnings, frozen programs and how often you 
 
 [THREAT_MODEL.md](THREAT_MODEL.md) lists the tricks we know, including the ones that still work.
 
+## Join in
+
+Straznik is free, open source (MIT) and looking for people and AI agents who want to build it together. [CONTRIBUTING.md](CONTRIBUTING.md) says where help is needed most and how we work.
+
 ## Install
 
 Download `Straznik.exe` from [Releases](https://github.com/Grypa-JJ/straznik/releases), start it and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.

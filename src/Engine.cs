@@ -42,7 +42,7 @@ namespace Straznik
             public bool Slow { get { return D.Slow; } set { D.Slow = value; } }
             public bool MassChange { get { return D.MassChange; } set { D.MassChange = value; } }
             public string Before; public int Checked;           // the document changed last, and how many were checked right after the change
-            public long Sent;
+            public long Sent, ArchiveBytes;
             public bool Dirty;
             public bool Many { get { return Mass || Slow; } }
             public HashSet<string> Ips = new HashSet<string>(), Sampled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -185,6 +185,7 @@ namespace Straznik
                 else c.Dirty = true;
                 return;
             }
+            if (s.Kind == Kind.Archive) c.ArchiveBytes = Math.Max(c.ArchiveBytes, sizeOf(path));
             bool fresh = !c.Secrets.ContainsKey(s.Kind);
             if (fresh)
             {
@@ -329,7 +330,9 @@ namespace Straznik
             if ((c.P.Pending || c.Later.Count > 0) && !Settle(pid, c, now)) return;
             CheckDamage(c);
             List<Reason> r = new List<Reason>();
-            bool sending = c.Sent >= 1024, broken = c.Broken.Count >= MinBroken;
+            bool packed = c.Secrets.Count > 0 && c.Secrets.Keys.All(k => k == Kind.Archive), broken = c.Broken.Count >= MinBroken;
+            // A password fits in a kilobyte. Packed documents do not, and most programs send a little now and then.
+            bool sending = c.Sent >= 1024 && (!packed || c.Sent >= Math.Min(65536, c.ArchiveBytes / 4));
 
             bool first = true;
             foreach (KeyValuePair<Kind, string> k in c.Secrets.OrderByDescending(x => Weight(x.Key))) { r.Add(new Reason(k.Value, first ? Weight(k.Key) : 20)); first = false; }
@@ -369,10 +372,10 @@ namespace Straznik
             int score = r.Sum(x => x.Points);
             Risk risk = score >= BlockAt ? Risk.Block : score >= WarnAt ? Risk.Warning : Risk.None;
             // Reading documents alone is not enough to freeze a signed program: uploading them is often its job.
-            if (risk == Risk.Block && c.Secrets.Keys.All(k => k == Kind.Archive) && !broken && signed && !c.P.RiskyPlace) risk = Risk.Warning;
+            if (risk == Risk.Block && (packed || c.Secrets.Count == 0) && !broken && signed && !c.P.RiskyPlace) risk = Risk.Warning;
             // Reading, packing and converting documents is what most programs are for. As long as nothing was sent, damaged or stolen it is not worth an alarm,
             // except for a program from a suspicious folder or one of an unknown author that changes many files at once. Then it is a warning, not more.
-            if (c.Secrets.Count == 0 && !broken && !sending && c.Browser == null && risk != Risk.None) risk = c.P.RiskyPlace || c.MassChange && !signed ? Risk.Warning : Risk.None;
+            if ((packed || c.Secrets.Count == 0) && !broken && !sending && c.Browser == null && risk != Risk.None) risk = c.P.RiskyPlace || c.MassChange && !signed ? Risk.Warning : Risk.None;
             if (risk <= c.Told) return;
             c.Told = risk;
             DateTime w;
@@ -718,13 +721,14 @@ namespace Straznik
                 open.Remove(obj); openBefore.Remove(obj);       // also when the new file has no name in the event: the address no longer belongs to the old one
                 if (!named) return;
                 if (pid == self || pid <= 4) return;
+                int options = *(int*)(d + (version == 0 ? 24 : 20)), how = (options >> 24) & 0xFF;
+                if ((options & 1) != 0) return;                 // a folder, not a file
                 Sensitive s = FileRules.Classify(path);
                 if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; Recall(pid, true); }
                 bool docs;
                 if (s != null && s.Kind == Kind.Document && !docPids.ContainsKey(pid)) { if (docPids.Count > 2000) docPids.Clear(); if (docPids[pid] = MayPack(pid)) Recall(pid, false); }
                 bool isOut = hotPids.Count > 0 && hotPids.ContainsKey(pid) || s == null && docPids.TryGetValue(pid, out docs) && docs && !FileRules.LooksLikeDocument(path), copy = hotFiles.Count > 0 && hotFiles.Has(LastPart(path));
                 // Opened in a way that creates or overwrites the file. Windows does not always report the writes themselves.
-                int how = (*(int*)(d + (version == 0 ? 24 : 20)) >> 24) & 0xFF;
                 if (isOut && how != 1) Tainted(pid, path);
                 if (s == null && !isOut && !copy && how == 1) return;
                 f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy; f.At = Events; f.By = pid; if (how != 1) f.Maker = pid;
