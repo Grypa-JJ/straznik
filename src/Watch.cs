@@ -182,7 +182,7 @@ namespace Straznik
         public static void Add(Incident i, string status)
         {
             Directory.CreateDirectory(Store.Dir);
-            string main = i.Reasons.OrderByDescending(r => r.Points).First().Text;
+            string main = Plain.What(i);
             File.AppendAllText(FileName, string.Join("\t", new string[] { i.When.ToString("yyyy-MM-dd HH:mm:ss"), i.Program.Path, ((int)i.Risk).ToString(), i.Score.ToString(), main.Replace('\t', ' '), status, i.ReportPath ?? "" }) + "\r\n", new UTF8Encoding(false));
         }
 

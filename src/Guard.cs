@@ -195,6 +195,7 @@ namespace Straznik
         public List<Reason> Reasons = new List<Reason>();
         public List<string> Files = new List<string>(), Samples = new List<string>(), Addresses = new List<string>();
         public HashSet<Kind> Kinds = new HashSet<Kind>();
+        public bool Remote, Package;                              // took control of a browser; picked up a package of documents another program made
         public long Sent;
         public int Broken;                                        // documents turned into unreadable data
         public List<string> Changed = new List<string>();

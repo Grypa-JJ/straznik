@@ -213,13 +213,21 @@ namespace Straznik
         private static readonly Regex VersionPart = new Regex(@"^(app-)?v?\d+(\.\d+)+.*$|^[0-9a-f]{8,}$", RegexOptions.IgnoreCase);
 
         // A key without the version number, so the same app can be compared after an update.
+        // Many apps put every version in a folder of its own: ...\app-1.2.3 -> ...\_, so that the same app is recognised after an update.
+        public static string WithoutVersions(string path)
+        {
+            string[] parts = path.Split('\\');
+            for (int i = 0; i < parts.Length; i++)
+                if (VersionPart.IsMatch(parts[i]) && (i < parts.Length - 1 || !parts[i].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))) parts[i] = "_";
+                else if (i > 0 && parts[i - 1].Equals("WindowsApps", StringComparison.OrdinalIgnoreCase) && parts[i].IndexOf('_') > 0) parts[i] = parts[i].Substring(0, parts[i].IndexOf('_'));
+            return string.Join("\\", parts);
+        }
+
         public static string KeyFor(string root, string exe)
         {
             string pkg = PackageName(root);
             if (pkg != null) return "package:" + pkg.ToLowerInvariant();
-            string[] parts = root.TrimEnd('\\').Split('\\');
-            for (int i = 0; i < parts.Length; i++) if (VersionPart.IsMatch(parts[i])) parts[i] = "_";
-            return (string.Join("\\", parts) + "\\" + (exe == null ? "" : Path.GetFileName(exe))).ToLowerInvariant();
+            return (WithoutVersions(root.TrimEnd('\\')) + "\\" + (exe == null ? "" : Path.GetFileName(exe))).ToLowerInvariant();
         }
 
         private static string PackageName(string root)

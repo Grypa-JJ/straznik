@@ -119,7 +119,7 @@ $status = foreach ($a in $groups[$Group]) {
         Start-Sleep $Seconds
         $n = @(NewProcesses $before).Count; $alive = if ($n) { "$n processes" } else { 'EXITED EARLY' }
     }
-    $signed = (Get-AuthenticodeSignature $exe).Status
+    $sig = Get-AuthenticodeSignature $exe; $signed = "$($sig.Status) $(if ($sig.SignerCertificate) { $sig.SignerCertificate.GetNameInfo(0, $false) })".Trim()
     "{0,-14} {1}  [{2:HH:mm:ss}-{3:HH:mm:ss}] signature: {4}, installed in {5:0} s" -f $alive, $a.Name, $start, (Get-Date), $signed, ($start - $t).TotalSeconds
     Start-Sleep 2
     NewProcesses $before | Where-Object { $_.ProcessName -notmatch '^(svchost|conhost|MsMpEng|choco|WmiPrvSE|rclone)$' } | Stop-Process -Force -ErrorAction SilentlyContinue

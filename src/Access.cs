@@ -204,6 +204,15 @@ namespace Straznik
         }
     }
 
+    // Recognises AI apps by the name of their program. Agents that run inside node.exe or python.exe are not recognised.
+    public static class Ai
+    {
+        private static readonly HashSet<string> Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "claude.exe", "chatgpt.exe", "codex.exe", "copilot.exe", "m365copilot.exe", "cursor.exe", "windsurf.exe", "trae.exe", "kiro.exe", "antigravity.exe", "perplexity.exe", "goose.exe", "opencode.exe",
+              "ollama.exe", "ollama app.exe", "lm studio.exe", "jan.exe", "gpt4all.exe", "anythingllm.exe", "msty.exe", "koboldcpp.exe", "llama-server.exe" };
+        public static bool Is(string exe) { return exe != null && Names.Contains(System.IO.Path.GetFileName(exe)); }
+    }
+
     // Remembers what each program did, so that the app card can show it. Kinds and numbers only: no file names, and for browsers
     // no addresses, because that list would be your browsing history. Never leaves the computer.
     public sealed class Activity
@@ -223,16 +232,37 @@ namespace Straznik
             if (address != null && !FileRules.Browsers.Contains(System.IO.Path.GetFileName(program), StringComparer.OrdinalIgnoreCase)) Add(program, "s:" + address, bytes, now);
         }
 
+        // What a program started by an AI app did. s: what it read, or null when it sent n bytes.
+        public void Via(string boss, string file, Sensitive s, int n, DateTime now)
+        {
+            if (s != null && s.Kind == Kind.Archive) return;
+            Add(boss, "v:" + file + "|" + (s == null ? "s:" : "r:" + s.Label), s == null ? n : 1, now);
+        }
+
+        // The version seen for the first time tells when the app was updated.
+        public void Version(string program, string version, DateTime now) { if (!string.IsNullOrEmpty(version)) Add(program, "u:" + version.Replace('\t', ' '), 1, now); }
+        // What the scanner found to be new in an app after an update.
+        public void Found(string root, string text, DateTime now) { Add(root.TrimEnd('\\') + "\\", "c:" + text.Replace('\t', ' ').Replace("\r", "").Replace('\n', ' '), 1, now); }
+
+        // The last update of the app, or null when only one version was seen so far.
+        public static Row Update(List<Row> rows)
+        {
+            List<Row> v = rows.Where(r => r.What.StartsWith("u:", StringComparison.Ordinal)).OrderBy(r => r.First).ToList();
+            return v.Count < 2 ? null : v[v.Count - 1];
+        }
+
         private void Add(string program, string what, long n, DateTime now)
         {
             if (string.IsNullOrEmpty(program)) return;
+            program = Sys.WithoutVersions(program);
             lock (all)
             {
                 Dictionary<string, Row> d; Row r;
                 if (!all.TryGetValue(program, out d)) { if (all.Count >= MaxPrograms) return; all[program] = d = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase); }
                 if (!d.TryGetValue(what, out r))
                 {
-                    if (d.Count >= MaxHosts) { what = "s:" + Others; if (!d.TryGetValue(what, out r)) { r = null; } }
+                    if (d.Count >= MaxHosts && what[0] == 's') { what = "s:" + Others; if (!d.TryGetValue(what, out r)) { r = null; } }
+                    if (r == null && d.Count >= 2 * MaxHosts) return;
                     if (r == null) { r = new Row(); r.What = what; r.First = now; d[what] = r; }
                 }
                 r.Count += n; r.Last = now; changed = true;
@@ -241,11 +271,13 @@ namespace Straznik
 
         public static readonly string Others = L.N("(other addresses)");
 
-        // Rows for all programs in a folder. What: "r:" + kind of file, "s:" the total sent, "s:" + address.
+        // Rows for all programs in a folder. What: "r:" + kind of file, "s:" the total sent, "s:" + address, "u:" + version, "c:" + change found by the scanner,
+        // "v:" + program it started + "|" + "r:" + kind of file or "s:".
         public List<Row> In(string root)
         {
+            root = Sys.WithoutVersions(root.TrimEnd('\\'));
             lock (all)
-                return all.Where(p => p.Key.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value.Values).GroupBy(r => r.What, StringComparer.OrdinalIgnoreCase)
+                return all.Where(p => p.Key.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value.Values).GroupBy(r => r.What, StringComparer.OrdinalIgnoreCase)
                     .Select(g => { Row r = new Row(); r.What = g.Key; r.Count = g.Sum(x => x.Count); r.First = g.Min(x => x.First); r.Last = g.Max(x => x.Last); return r; })
                     .OrderBy(r => r.What[0]).ThenByDescending(r => r.Count).ToList();
         }

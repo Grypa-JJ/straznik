@@ -28,7 +28,7 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 |---|---|---|
 | **App scan** | Looks for encrypted files whose contents cannot be checked (also inside `app.asar`), for code that reads many kinds of computer data, and for known anti-fraud services. | no |
 | **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
-| **App card** | Shows for each app what it can do and what it did: which kinds of sensitive files it read, how much it sent and where. Every line says whether it is a fact or a guess. | partly |
+| **App card** | Shows for each app what it can do and what it did: which kinds of sensitive files it read, how much it sent and where. It also marks what is new since the last update. Every line says whether it is a fact or a guess. | partly |
 | **Permissions** | Lists which programs may use the camera, microphone, location, screen capture and more, which start with Windows, run as a service, accept connections or have administrator rights, and marks the ones worth checking. | partly |
 | **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data, and programs that encrypt your files. Freezes high-risk programs and writes a report explaining why. | yes |
 | **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
@@ -63,6 +63,14 @@ Straznik only shows these lists. To change something, open the right page of Win
 - A line is marked as worth checking when the author of the program is unknown, the program runs from Downloads or a temporary folder, or a Store app has not used the camera, microphone or location for more than 90 days. That is a guess, not proof of anything.
 - What apps did is recorded only while file protection is on, and kept for 90 days on your computer: kinds of files, addresses and amounts, never file names. For browsers only the amount is kept, because the addresses would be your browsing history. You can delete the record in Settings.
 
+The list of apps can be narrowed down to AI apps. For those the card also shows what the programs they started did, for example a script run by an assistant. Straznik knows AI apps by the name of their program; agents that run inside Node.js or Python are not recognised.
+
+### Reports
+
+Every alert says in plain words what happened, what it may mean and one thing to do now. The report behind it lists the chain of events: program, files, connection, rating, reaction. Each step is marked as a fact or a conclusion.
+
+**Save a copy without names** makes a version you can show to someone else. File names become types (`***.docx`), and your user name and the name of the computer are removed. Internet addresses and the name of the program stay.
+
 ### Scan ratings
 
 **Green**: nothing suspicious. **Yellow**: worth a look. **Red**: traces of a known module, or an encrypted file next to code that reads many kinds of data. Yellow does not mean danger: Chrome and Edge get it too, because they contain such code for normal reasons.
@@ -93,8 +101,9 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 | Runs from Downloads, a temporary folder or an unprotected folder inside Windows | +15 |
 | Has a valid digital signature | -10 |
 
+- **Reading alone is not an alarm.** Archivers, search tools and converters read hundreds of files all day. As long as a program sent nothing, damaged nothing and touched no passwords or keys, there is no warning, unless it runs from Downloads or a temporary folder, or its author is unknown and it changes many files at once.
 - **Freezing is reversible.** The program is paused and its network access is blocked. You decide whether to end it or to restore it and trust it.
-- Browsers may read their own passwords, and SSH tools their own keys, but only if they are signed or installed where only an administrator can write. A renamed `chrome.exe` does not pass.
+- Browsers and the helpers that came with them may read their own passwords, and SSH tools their own keys, but only if they are signed or installed where only an administrator can write. A renamed `chrome.exe` does not pass.
 - Signed programs are never frozen just for reading documents, unless they run from Downloads or a temporary folder. Windows components are left alone, but only if Microsoft's signature confirms what they are.
 - A program that uses a script or a Windows tool to do the copying is rated as if it had read the files itself. A program that picks up a copy made by another one is rated the same way.
 - Interpreters can be allowed once, but never trusted for good, because any script could then use that trust.

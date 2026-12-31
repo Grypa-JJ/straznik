@@ -27,6 +27,7 @@ namespace Straznik
             public Dictionary<string, DateTime> Changed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, int> Tested = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             public HashSet<string> Broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public string Before; public int Checked;           // the document changed last, and how many were checked right after the change
             public long DocBytes, Sent;
             public bool Mass, Slow, MassChange, Dirty;
             public bool Many { get { return Mass || Slow; } }
@@ -55,6 +56,7 @@ namespace Straznik
         public Func<int, int> Parent = delegate { return 0; };
         public Func<int, int> HiddenFor = delegate { return 0; };                     // the program that started a browser nobody can see, or 0
         public Action<Incident, int> Joined = delegate { };                           // another process started sending for a program already reported as high risk
+        public Func<ProgramFacts, Sensitive, bool> Family = delegate { return false; };       // came with the browser whose data it reads
         public Func<string, bool> IsBroken = delegate { return false; };
         public Func<string, string> FullName = delegate(string p) { return p; };      // one file can be opened under a long and a short (8.3) name
 
@@ -109,6 +111,7 @@ namespace Straznik
             if (p == null || (p.Windows && !p.Script && !p.Tool)) return;
             // The name "chrome.exe" is not enough: the program must be signed or live where only an administrator can write.
             if (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) && (p.Signed || p.SafePlace)) return;
+            if (s.Kind == Kind.Browser && Family(p, s)) return;
             if (s.Kind == Kind.Document && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
             if (s.Kind == Kind.Archive && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
             if (s.Kind == Kind.Decoy && p.Microsoft && !p.Script && !p.Tool) return;    // Defender and search look at every file
@@ -192,6 +195,13 @@ namespace Straznik
             Case c = CaseOf(pid, p, now);
             c.Changed[path] = now; c.Dirty = true;
             if (!c.MassChange && c.Changed.Count >= MassFiles && c.Changed.Values.Count(t => now - t <= MassWindow) >= MassFiles) c.MassChange = true;
+            // When a program moves on to the next document, the previous one is finished and can be checked at once: every moment counts while files are being encrypted.
+            if (c.Before != null && c.Broken.Count < MinBroken && c.Checked < 500 && !c.Before.Equals(path, StringComparison.OrdinalIgnoreCase))
+            {
+                c.Checked++;
+                if (IsBroken(c.Before) && c.Broken.Add(c.Before) && c.Broken.Count == MinBroken) Evaluate(pid, c, now);
+            }
+            c.Before = path;
         }
 
         // A program that read someone's secrets wrote a file: whoever reads that file gets the secrets too.
@@ -299,6 +309,9 @@ namespace Straznik
             Risk risk = score >= BlockAt ? Risk.Block : score >= WarnAt ? Risk.Warning : Risk.None;
             // Reading documents alone is not enough to freeze a signed program: uploading them is often its job.
             if (risk == Risk.Block && c.Secrets.Keys.All(k => k == Kind.Archive) && !broken && c.P.Signed && !c.P.RiskyPlace) risk = Risk.Warning;
+            // Reading, packing and converting documents is what most programs are for. As long as nothing was sent, damaged or stolen it is not worth an alarm,
+            // except for a program from a suspicious folder or one of an unknown author that changes many files at once. Then it is a warning, not more.
+            if (c.Secrets.Count == 0 && !broken && !sending && c.Browser == null && risk != Risk.None) risk = c.P.RiskyPlace || c.MassChange && !c.P.Signed ? Risk.Warning : Risk.None;
             if (risk <= c.Told) return;
             c.Told = risk;
             DateTime w;
@@ -316,6 +329,7 @@ namespace Straznik
             i.Addresses.AddRange(c.Ips);
             foreach (Kind k in c.Secrets.Keys) i.Kinds.Add(k == Kind.Remote ? Kind.Browser : k == Kind.Archive ? Kind.Document : k);
             if (c.Docs.Count > 0 && (c.Many || c.Found.Count > 0)) i.Kinds.Add(Kind.Document);
+            i.Remote = c.Secrets.ContainsKey(Kind.Remote); i.Package = c.Secrets.ContainsKey(Kind.Archive);
             i.Helpers.AddRange(c.Helpers);
             if (risk == Risk.Block) c.Reported = i;
             report(i);
@@ -439,7 +453,7 @@ namespace Straznik
         public string LastError = "none";
         public string Diagnostics { get { return "copies followed: " + hotFiles.Count + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
         public Activity Log;                // what every program does, for the app card
-        private readonly Dictionary<int, string> programs = new Dictionary<int, string>();
+        private readonly Dictionary<int, Doer> programs = new Dictionary<int, Doer>();
         public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
 
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
@@ -454,6 +468,7 @@ namespace Straznik
                 });
             engine.Joined = delegate(Incident i, int pid) { if (i.Frozen) Blocker.FreezeHelper(i, pid); };
             engine.Parent = ParentOf;
+            engine.Family = delegate(ProgramFacts p, Sensitive s) { return Facts.Family(p, s.Owners, delegate(string f) { return File.Exists(f) ? Facts.OfFile(f, 3000) : null; }); };
             engine.HiddenFor = delegate(int pid) { int o; return hidden.Count > 0 && (hidden.TryGetValue(pid, out o) || hidden.TryGetValue(ParentOf(pid), out o)) ? o : 0; };
             engine.FullName = delegate(string p) { return Sys.LongPath(DosPath(p)); };
             engine.IsBroken = delegate(string p) { return Patience.Try(delegate { return Damage.IsBroken(DosPath(p)); }, false, 1000); };
@@ -560,17 +575,27 @@ namespace Straznik
         private void Note(Item i, DateTime now)
         {
             if (Log == null) return;
-            string p, host;
-            if (!programs.TryGetValue(i.Pid, out p))
+            Doer d; string host;
+            if (!programs.TryGetValue(i.Pid, out d))
             {
-                Proc q; p = procs.TryGetValue(i.Pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : Sys.PathOf(i.Pid);
-                if (p != null && p.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase)) p = null;      // parts of Windows have no card
                 if (programs.Count > 5000) programs.Clear();
-                programs[i.Pid] = p;
+                programs[i.Pid] = d = new Doer();
+                d.Path = PathOf(i.Pid);
+                if (d.Path == null) return;
+                d.File = System.IO.Path.GetFileName(d.Path);
+                d.Windows = d.Path.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase);
+                if (!d.Windows) Log.Version(d.Path, Patience.Try(delegate { return System.Diagnostics.FileVersionInfo.GetVersionInfo(d.Path).FileVersion; }, null, 1000), now);
+                if (!Ai.Is(d.Path) && !FileRules.Browsers.Contains(d.File, StringComparer.OrdinalIgnoreCase))
+                    for (int n = 0, p = ParentOf(i.Pid); n < 8 && p > 4; n++, p = ParentOf(p)) { string x = PathOf(p); if (x == null) break; if (Ai.Is(x)) { d.Boss = x; break; } }
             }
-            if (p == null) return;
-            if (i.W == What.Read) Log.Read(p, i.S, now); else Log.Sent(p, names.TryGetValue(i.Text, out host) ? host : i.Text, i.N, now);
+            if (d.Path == null) return;
+            if (d.Boss != null) Log.Via(d.Boss, d.File, i.W == What.Read ? i.S : null, i.N, now);
+            if (d.Windows) return;                                                                                  // parts of Windows have no card
+            if (i.W == What.Read) Log.Read(d.Path, i.S, now); else Log.Sent(d.Path, names.TryGetValue(i.Text, out host) ? host : i.Text, i.N, now);
         }
+
+        private sealed class Doer { public string Path, File, Boss; public bool Windows; }                          // Boss: the AI app that started it
+        private string PathOf(int pid) { Proc q; return procs.TryGetValue(pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : Sys.PathOf(pid); }
 
         // A browser without a window sends whatever the program that started it wants, so its traffic counts for that program.
         public static bool Hidden(string cmd) { return cmd != null && (cmd.IndexOf("--headless", StringComparison.OrdinalIgnoreCase) >= 0 || cmd.IndexOf("--window-position=-", StringComparison.OrdinalIgnoreCase) >= 0); }

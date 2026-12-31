@@ -26,8 +26,9 @@ namespace Straznik
         private readonly Label totals = new Label(), accessInfo = new Label();
         private readonly ListView access = new ListView(), card = new ListView();
         private readonly TabControl about = new TabControl();
-        private readonly ComboBox cmbAccess = new ComboBox();
-        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button();
+        private readonly ComboBox cmbAccess = new ComboBox(), cmbApps = new ComboBox();
+        private Dictionary<string, ScanResult> ratings = new Dictionary<string, ScanResult>();
+        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button();
         private readonly Activity activity = new Activity();
         private List<Access> rights = new List<Access>();
         private List<string> cutOff = new List<string>();
@@ -216,12 +217,15 @@ namespace Straznik
             SplitContainer sc = new SplitContainer();
             sc.Dock = DockStyle.Fill; sc.Orientation = Orientation.Horizontal; sc.Size = new Size(900, 540); sc.SplitterDistance = 280;
             SetupList(card, "What", 330, "State", 330, "Last time", 130, "How we know", 170);
-            foreach (string g in new string[] { L.N("Worth checking"), L.N("What it can do"), L.N("What it did while protection was on") }) card.Groups.Add(g, L.T(g));
+            foreach (string g in new string[] { L.N("Worth checking"), L.N("What it can do"), L.N("What it did while protection was on"), L.N("What the programs it started did") }) card.Groups.Add(g, L.T(g));
             about.Dock = DockStyle.Fill;
             TabPage one = new TabPage(L.T("App card")), two = new TabPage(L.T("Scan result")); one.Controls.Add(card); two.Controls.Add(details); about.TabPages.Add(one); about.TabPages.Add(two);
             sc.Panel1.Controls.Add(apps); sc.Panel2.Controls.Add(about);
             p.Controls.Add(sc);
-            p.Controls.Add(Bar(
+            cmbApps.DropDownStyle = ComboBoxStyle.DropDownList; cmbApps.Width = 150; cmbApps.Margin = new Padding(8, 8, 8, 0);
+            cmbApps.Items.AddRange(new object[] { L.T("All apps"), L.T("AI apps"), L.T("Running"), L.T("Watched") }); cmbApps.SelectedIndex = 0;
+            cmbApps.SelectedIndexChanged += delegate { Fill(list, ratings, cutOff); if (apps.Items.Count > 0) apps.Items[0].Selected = true; };
+            p.Controls.Add(Bar(cmbApps,
                 Setup(btnScan, L.T("Scan selected"), delegate { AppEntry a = Selected(); if (a != null) Enqueue(a); }),
                 Setup(btnScanAll, L.T("Scan watched"), delegate { foreach (AppEntry a in list.Where(x => watched.Contains(x.Key))) Enqueue(a); }),
                 Setup(btnBlock, L.T("Block from internet"), delegate { BlockSelected(); }),
@@ -293,12 +297,20 @@ namespace Straznik
             Row(1, L.T("internet"), cutOff.Any(x => x.StartsWith(a.Root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) ? L.T("blocked by Straznik") : L.F("allowed, connections now: {0}", a.Conns), DateTime.MinValue, L.T("fact: Windows Firewall"));
             foreach (Access x in mine) Row(1, L.T(x.What), StateOf(x), x.Last, L.T("fact: Windows settings"));
             List<Activity.Row> did = activity.In(a.Root); int hosts = 0;
-            foreach (Activity.Row r in did)
+            Activity.Row update = Activity.Update(did); string seen = L.T("fact: seen by Straznik");
+            if (update != null) Row(2, L.F("updated to version {0}", update.What.Substring(2)), "", update.First, seen);
+            foreach (Activity.Row r in did.Where(r => r.What[0] != 'u'))
             {
-                string w = r.What.Substring(2);
-                if (r.What[0] == 'r') Row(2, L.F("read: {0}", L.T(w)), L.F("files opened: {0}", r.Count), r.Last, L.T("fact: seen by Straznik"));
-                else if (w.Length == 0) Row(2, L.T("sent to the internet, in total"), GuardEngine.Size(r.Count), r.Last, L.T("fact: seen by Straznik"));
-                else if (hosts++ < 20) Row(2, L.F("sent to {0}", L.T(w)), GuardEngine.Size(r.Count), r.Last, L.T("fact: seen by Straznik"));
+                string w = r.What.Substring(2), more = update != null && r.First >= update.First ? L.T(", new since the last update") : "";
+                if (r.What[0] == 'c') Row(2, L.T("change found by the scan"), w, r.Last, L.T("fact: scan of the app"));
+                else if (r.What[0] == 'v')
+                {
+                    string[] v = w.Split('|'); if (v.Length != 2) continue;
+                    Row(3, v[0] + ": " + (v[1][0] == 'r' ? L.F("read: {0}", L.T(v[1].Substring(2))) : L.T("sent to the internet, in total")), v[1][0] == 'r' ? L.F("files opened: {0}", r.Count) : GuardEngine.Size(r.Count), r.Last, seen);
+                }
+                else if (r.What[0] == 'r') Row(2, L.F("read: {0}", L.T(w)), L.F("files opened: {0}", r.Count) + more, r.Last, seen);
+                else if (w.Length == 0) Row(2, L.T("sent to the internet, in total"), GuardEngine.Size(r.Count), r.Last, seen);
+                else if (hosts++ < 20) Row(2, L.F("sent to {0}", L.T(w)), GuardEngine.Size(r.Count) + more, r.Last, seen);
             }
             if (did.Count == 0) Row(2, L.T("nothing recorded yet"), guard == null ? L.T("Turn on file protection to record it.") : "", DateTime.MinValue, "");
             card.EndUpdate();
@@ -314,7 +326,7 @@ namespace Straznik
         private TabPage GuardPage()
         {
             TabPage p = new TabPage(L.T("File protection"));
-            SetupList(events, "Time", 80, "Program", 190, "Risk", 110, "Main reason", 380, "Status", 190);
+            SetupList(events, "Time", 80, "Program", 190, "Risk", 110, "What happened", 380, "Status", 190);
             events.DoubleClick += delegate { OpenReport(); };
             events.SelectedIndexChanged += delegate
             {
@@ -335,6 +347,7 @@ namespace Straznik
                 Setup(btnReport, L.T("Open report"), delegate { OpenReport(); }),
                 Setup(btnTrust, L.T("Restore and trust"), delegate { Incident i = SelectedIncident(); if (i != null) Restore(i); }),
                 Setup(btnKill, L.T("End program"), delegate { Incident i = SelectedIncident(); if (i != null) End(i); }),
+                Setup(btnShare, L.T("Save a copy without names"), delegate { Incident i = SelectedIncident(); if (i != null) Share(i); }),
                 Setup(btnHash, L.T("Look up on VirusTotal"), delegate { Incident i = SelectedIncident(); if (i != null) LookUp(i); })));
             p.Controls.Add(Bar(Setup(btnGuard, L.T("Turn on protection"), delegate { if (guard == null) StartGuard(); else StopGuard(); }), cmbMode, chkDecoys));
             FlowLayoutPanel state = Bar(guardInfo); p.Controls.Add(state); state.BringToFront(); events.BringToFront();
@@ -467,7 +480,8 @@ namespace Straznik
             AppEntry sel = Selected();
             filling = true;
             apps.BeginUpdate(); apps.Items.Clear();
-            foreach (AppEntry a in l)
+            ratings = snaps; int show = cmbApps.SelectedIndex;
+            foreach (AppEntry a in l.Where(a => show <= 0 || show == 1 && Ai.Is(a.MainExe) || show == 2 && a.Pids.Count > 0 || show == 3 && watched.Contains(a.Key)))
             {
                 ListViewItem i = new ListViewItem(a.Name);
                 i.Tag = a; i.ToolTipText = a.Root; i.UseItemStyleForSubItems = false;
@@ -536,7 +550,7 @@ namespace Straznik
                     Ui(delegate { status.Text = L.F("Scanning: {0} ({1} of {2} files)...", a.Name, d, n); });
                 }, stop.Token);
                 Scanner.Evaluate(r, prev);
-                Store.Save(r);
+                Store.Save(r); foreach (string c in r.Changes) activity.Found(r.Root, c, DateTime.Now);
                 string text = Scanner.Report(r) + L.F("Signature of the main program: {0}", Sys.Signature(a.MainExe)) + "\r\n";
                 Ui(delegate
                 {
@@ -611,12 +625,12 @@ namespace Straznik
             try { Reports.Save(i); History.Add(i, i.Frozen ? "frozen" : would ? "would freeze" : "not blocked"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             Ui(delegate
             {
-                string main = i.Reasons.OrderByDescending(r => r.Points).First().Text;
+                string main = Plain.What(i);
                 ListViewItem v = new ListViewItem(new string[] { i.When.ToString("HH:mm:ss"), i.Program.File, L.T(i.Risk == Risk.Block ? "high" : "warning") + " (" + i.Score + ")", main, L.T(i.Frozen ? "frozen" : freeze ? "not frozen, see report" : would ? "would freeze" : "not blocked") });
                 v.Tag = i; v.ToolTipText = i.Program.Path;
                 v.ForeColor = i.Risk == Risk.Block ? Color.Firebrick : Color.DarkGoldenrod;
                 events.Items.Insert(0, v);
-                Alert(L.F(i.Frozen ? "Frozen: {0}" : i.Risk == Risk.Block ? "High risk: {0}" : "Warning: {0}", i.Program.File), main);
+                Alert(L.F(i.Frozen ? "Frozen: {0}" : i.Risk == Risk.Block ? "High risk: {0}" : "Warning: {0}", i.Program.File), main + " " + Plain.Step(i));
                 if (i.Frozen) Ask(i);
                 ShowTotals();
             });
@@ -685,8 +699,7 @@ namespace Straznik
             f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(620, 330);
             Label l = new Label();
             l.Dock = DockStyle.Fill; l.Padding = new Padding(16);
-            l.Text = i.Program.File + "\r\n" + i.Program.Path + "\r\n\r\n" + string.Join("\r\n", i.Reasons.Where(r => r.Points > 0).Select(r => "\u2022 " + r.Text).ToArray())
-                + "\r\n\r\n" + L.T("The program is paused. If you do not know it, end it.");
+            l.Text = Plain.What(i) + "\r\n\r\n" + Plain.Means(i) + "\r\n\r\n" + L.F("What to do now: {0}", Plain.Step(i)) + "\r\n\r\n" + L.F("The program is paused. File: {0}", i.Program.Path);
             FlowLayoutPanel bar = Bar(
                 Setup(new Button(), L.T("End program"), delegate { End(i); f.Close(); }),
                 Setup(new Button(), L.T("Keep frozen"), delegate { f.Close(); }),
@@ -756,6 +769,20 @@ namespace Straznik
             // The path comes from a file that other programs may be able to change, so only a report is opened, never a program.
             if (i.ReportPath == null || !i.ReportPath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || !File.Exists(i.ReportPath)) { status.Text = L.T("The report file does not exist."); return; }
             Sys.OpenAsUser(i.ReportPath);
+        }
+
+        // For showing the report to someone else: no file names, no user name.
+        private void Share(Incident i)
+        {
+            string from = Reports.WithoutNames(i.ReportPath);
+            if (from == null || !File.Exists(from)) { status.Text = L.T("The report file does not exist."); return; }
+            using (SaveFileDialog d = new SaveFileDialog())
+            {
+                d.Filter = "HTML (*.html)|*.html"; d.FileName = "Straznik " + Path.GetFileNameWithoutExtension(i.Program.File) + " " + i.When.ToString("yyyy-MM-dd") + ".html";
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try { File.Copy(from, d.FileName, true); status.Text = L.F("Saved: {0}", d.FileName); }
+                catch (IOException ex) { status.Text = L.F("Error: {0}", ex.Message); } catch (UnauthorizedAccessException ex) { status.Text = L.F("Error: {0}", ex.Message); }
+            }
         }
 
         private void OnClosingWindow(object sender, FormClosingEventArgs e)

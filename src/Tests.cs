@@ -122,7 +122,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -616,6 +616,23 @@ namespace Straznik
             back.Forget(); Check("activity: it can be deleted", back.In("C:").Count == 0 && !File.Exists(Path.Combine(Store.Dir, "activity.tsv")));
         }
 
+        // Updates and AI apps on the app card.
+        private static void Cards()
+        {
+            Check("ai: known apps are recognised by the program name, others are not", Ai.Is(@"C:\x\Claude.exe") && Ai.Is(@"C:\x\ollama app.exe") && !Ai.Is(@"C:\x\claude.exe.txt") && !Ai.Is(@"C:\claude\notepad.exe") && !Ai.Is(null));
+            Activity a = new Activity(); Sensitive key = FileRules.Classify(Home + @".ssh\id_rsa");
+            string old = @"C:\P\Talk\app-1.0.8\talk.exe", now = @"C:\P\Talk\app-1.0.9\talk.exe";
+            a.Version(old, "1.0.8", T0); a.Sent(old, "example.com", 100, T0); Check("update: one version only, so nothing to compare", Activity.Update(a.In(@"C:\P\Talk\app-1.0.8")) == null);
+            a.Version(now, "1.0.9", T0.AddDays(5)); a.Sent(now, "example.com", 100, T0.AddDays(6)); a.Sent(now, "new.example", 100, T0.AddDays(6)); a.Version(now, "1.0.9", T0.AddDays(7));
+            List<Activity.Row> l = a.In(@"C:\P\Talk\app-1.0.9"); Activity.Row u = Activity.Update(l);
+            Check("update: the same app is recognised in a new folder", l.Count == 5 && l.Single(r => r.What == "s:example.com").Count == 200);
+            Check("update: what is new since then can be told apart", u != null && u.What == "u:1.0.9" && u.First == T0.AddDays(5) && l.Where(r => r.What.StartsWith("s:e") || r.What.StartsWith("s:n")).Single(r => r.First >= u.First).What == "s:new.example");
+            Check("update: Store apps too", Sys.WithoutVersions(@"C:\Program Files\WindowsApps\Claude_1.2.3.0_x64__abc\app\claude.exe") == @"C:\Program Files\WindowsApps\Claude\app\claude.exe");
+            a.Found(@"C:\P\Talk\app-1.0.9", "new module\tx.dll", T0.AddDays(5)); Check("update: changes found by the scanner are on the card", a.In(@"C:\P\Talk\app-1.1.0").Any(r => r.What == "c:new module x.dll"));
+            a.Via(@"C:\AI\claude.exe", "powershell.exe", key, 0, T0); a.Via(@"C:\AI\claude.exe", "powershell.exe", null, 700, T0); a.Via(@"C:\AI\claude.exe", "powershell.exe", null, 300, T0);
+            l = a.In(@"C:\AI"); Check("ai: what the programs it started did is kept apart from its own actions", l.Count == 2 && l.All(r => r.What.StartsWith("v:powershell.exe|")) && l.Single(r => r.What.EndsWith("|s:")).Count == 1000);
+        }
+
         // Attacks on Straznik itself.
         private static void OwnSafety(string dir)
         {
@@ -712,8 +729,64 @@ namespace Straznik
             i.Sent = 5000; i.Actions.Add("test");
             Reports.Save(i);
             string h = File.ReadAllText(i.ReportPath);
+            string shared = File.ReadAllText(Reports.WithoutNames(i.ReportPath));
+            Check("report: a copy without names is saved too, it keeps the rating", shared.Contains(">" + i.Score + "<") && !shared.Contains("Login Data") && h.Contains("Login Data"));
             Check("report: reasons, score and advice", h.Contains("passwords saved in the browser") && h.Contains(">" + i.Score + "<") && h.Contains("Change them on another device"));
+            Sharing(); Words();
             Check("report: a program name cannot inject HTML", !h.Contains("x&copy;.exe") && h.Contains("x&amp;copy;.exe"));
+        }
+
+        // The copy meant for other people must not say who you are or what your files are called.
+        private static void Sharing()
+        {
+            Incident i = new Incident(); i.When = T0; i.Program = Prog("x.exe", false, false); i.Program.Path = @"C:\Users\xenobia Q\AppData\Local\x.exe"; i.StartedBy = @"C:\USERS\XENOBIA q\start.exe"; i.Risk = Risk.Warning; i.Score = 60; i.Sent = 90000;
+            i.Files.Add(@"C:\Users\xenobia Q\Documents\divorce.docx"); i.Files.Add(@"D:\Work\salaries.DOCX"); i.Files.Add(@"C:\Users\xenobia Q\noextension"); i.Changed.Add(@"C:\Users\xenobia Q\Pictures\beach.jpg");
+            i.Samples.Add(@"D:\Work\salaries.DOCX: PESEL: 3"); i.Reasons.Add(new Reason("Made by xenobia q (from a copy)", 30)); i.Actions.Add(@"Froze C:\Users\xenobia Q\x.exe"); i.Kinds.Add(Kind.Document); i.Addresses.Add("example.com");
+            string h = Reports.Html(i, true), full = Reports.Html(i, false);
+            Check("sharing: no user name anywhere, in any letter case", full.IndexOf("Xenobia", StringComparison.OrdinalIgnoreCase) >= 0 && h.IndexOf("Xenobia", StringComparison.OrdinalIgnoreCase) < 0);
+            Check("sharing: file names become types with counts", !h.Contains("divorce") && !h.Contains("salaries") && !h.Contains("beach") && !h.Contains("noextension") && h.Contains("***.docx") && h.Contains("***.jpg") && h.Contains("PESEL") && !h.Contains(@"D:\Work"));
+            Check("sharing: the program, the address and the amount stay", h.Contains("x.exe") && h.Contains("example.com") && h.Contains("87 KB"));
+            Reports.Mask m = new Reports.Mask(true, new string[] { @"D:\Users\Public\a.txt" });
+            Check("sharing: the name of the computer and of the current user are hidden, Public is not a person", !m.Text("on " + Environment.MachineName + " by " + Environment.UserName).Contains(Environment.MachineName) && m.Text(@"D:\Users\Public\a.txt").Contains("Public"));
+        }
+
+        // Every event is explained in plain words with one thing to do.
+        private static void Words()
+        {
+            Func<Kind?, long, int, int, string> say = delegate(Kind? k, long sent, int changed, int broken)
+            {
+                Incident i = new Incident(); i.Program = Prog("x.exe", false, false); i.Sent = sent; i.Broken = broken; if (k != null) i.Kinds.Add(k.Value);
+                for (int n = 0; n < changed; n++) i.Changed.Add("f" + n);
+                return Plain.What(i) + "|" + Plain.Means(i) + "|" + Plain.Step(i);
+            };
+            List<string> all = new List<string>();
+            foreach (Kind k in new Kind[] { Kind.Browser, Kind.Wallet, Kind.Messenger, Kind.Keys, Kind.Document }) { all.Add(say(k, 0, 0, 0)); all.Add(say(k, 5000, 0, 0)); }
+            all.Add(say(Kind.Decoy, 0, 0, 0)); all.Add(say(null, 0, 60, 0)); all.Add(say(null, 0, 60, 5));
+            Check("words: every kind of event has its own explanation", all.Distinct().Count() == all.Count && all.All(s => s.Split('|').All(x => x.Length > 10)));
+            Check("words: encryption is named first, whatever else happened", say(Kind.Browser, 5000, 60, 5).Contains("unreadable") && say(Kind.Browser, 5000, 60, 5).Contains("Unplug"));
+            Check("words: stolen logins that were sent mean new passwords, unsent ones do not", say(Kind.Browser, 5000, 0, 0).Contains("change your passwords") && !say(Kind.Browser, 0, 0, 0).Contains("change your passwords"));
+        }
+
+        // Ordinary work must stay quiet. Every case here was a false alarm on a real app at first.
+        private static void Quiet()
+        {
+            ProgramFacts plain = Prog("7z.exe", false, false), risky = Prog("setup.exe", false, true), signed = Prog("photo.exe", true, false);
+            Action<GuardEngine> read = delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Tick(T0.AddSeconds(20)); };
+            Action<GuardEngine> convert = delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); for (int i = 0; i < 60; i++) e.Change(7, Home + @"Pictures\p" + i + ".jpg", T0.AddSeconds(i * 0.1)); e.Tick(T0.AddSeconds(20)); };
+            Check("quiet: an unsigned archiver packing documents raises nothing", Play(plain, false, null, read).Count == 0);
+            Check("quiet: the same from Downloads is a warning, not a freeze", Top(Play(risky, false, null, read)) == Risk.Warning && Top(Play(risky, false, null, convert)) == Risk.Warning);
+            Check("quiet: an unsigned converter changing 60 photos gets a warning, a signed one nothing", Top(Play(plain, false, null, convert)) == Risk.Warning && Play(signed, false, null, convert).Count == 0);
+            Check("quiet: sending the documents afterwards still raises the alarm", Top(Play(plain, false, null, delegate(GuardEngine e) { read(e); Send(e, 9000000, 21); e.Tick(T0.AddSeconds(22)); })) >= Risk.Warning
+                && Top(Play(risky, false, null, delegate(GuardEngine e) { read(e); Send(e, 9000000, 21); e.Tick(T0.AddSeconds(22)); })) == Risk.Block);
+            Func<string, string, ProgramFacts> made = delegate(string path, string by) { ProgramFacts f = Prog(Path.GetFileName(path), by != null, false); f.Path = path; f.Signature = by == null ? "no signature" : "valid: " + by; f.Microsoft = by != null && by.StartsWith("Microsoft "); return f; };
+            Func<string, ProgramFacts> disk = delegate(string f) { return f == @"C:\V\App\vivaldi.exe" ? made(f, "Vivaldi AS") : f == @"C:\E\msedge.exe" ? made(f, "Microsoft Corporation") : null; };
+            string[] own = { "vivaldi.exe", "msedge.exe" };
+            Check("quiet: the updater that came with a browser may read its data", Facts.Family(made(@"C:\V\App\update_notifier.exe", "Vivaldi AS"), own, disk) && Facts.Family(made(@"C:\V\App\8.1\helper.exe", "Vivaldi AS"), own, disk));
+            Check("quiet: another author in the same folder, no signature or a copied Microsoft tool does not pass", !Facts.Family(made(@"C:\V\App\x.exe", "Other Ltd"), own, disk) && !Facts.Family(made(@"C:\V\App\x.exe", null), own, disk)
+                && !Facts.Family(made(@"C:\E\renamed-powershell.exe", "Microsoft Corporation"), own, disk) && !Facts.Family(made(@"C:\Else\update_notifier.exe", "Vivaldi AS"), own, disk));
+            int asked = 0;
+            List<Incident> a = Play(plain, false, null, delegate(GuardEngine e) { e.IsBroken = delegate { asked++; return true; }; for (int i = 0; i < 4; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.01)); });
+            Check("ransomware: caught at the fourth file, without waiting for the next look", Top(a) == Risk.Block && a[0].Broken >= 3 && a[0].Changed.Count == 4);
         }
 
         private static void Freezing(string dir)

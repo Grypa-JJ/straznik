@@ -50,6 +50,17 @@ namespace Straznik
         // The same, but never waits long: a program can hold its own file so that checking it takes forever. Then it counts as unsigned.
         public static ProgramFacts OfFile(string path, int maxMs) { return Patience.Try(delegate { return OfFile(path); }, null, maxMs) ?? Describe(path, "unknown"); }
 
+        // A helper that came with a browser, such as its updater, may read what the browser reads. Being in the same folder is not enough: both must be signed by the same company.
+        // Not for Microsoft: PowerShell has the same signature as Edge.
+        public static bool Family(ProgramFacts p, IEnumerable<string> owners, Func<string, ProgramFacts> known)
+        {
+            if (!p.Signed || p.Microsoft || p.Script || p.Tool || p.Signature == "valid: app package") return false;
+            string dir = Path.GetDirectoryName(p.Path);
+            for (int i = 0; i < 3 && !string.IsNullOrEmpty(dir); i++, dir = Path.GetDirectoryName(dir))
+                foreach (string o in owners) { ProgramFacts f = known(Path.Combine(dir, o)); if (f != null && f.Signed && f.Signature == p.Signature) return true; }
+            return false;
+        }
+
         private static ProgramFacts Describe(string path, string signature)
         {
             ProgramFacts f = new ProgramFacts();
@@ -254,85 +265,6 @@ namespace Straznik
             else
                 try { Firewall.BlockExe(i.Program.Path); i.Actions.Add(L.T("Windows Firewall now blocks it from sending data.")); }
                 catch (Exception ex) { i.Actions.Add(L.F("The firewall rule could not be added: {0}", ex.Message)); }
-        }
-    }
-
-    public static class Reports
-    {
-        public static string Dir { get { return Path.Combine(Store.Dir, "reports"); } }
-
-        private static string E(string s) { return WebUtility.HtmlEncode(s ?? ""); }
-
-        public static void Save(Incident i)
-        {
-            Directory.CreateDirectory(Dir);
-            StringBuilder name = new StringBuilder();
-            foreach (char c in Path.GetFileNameWithoutExtension(i.Program.File)) name.Append(char.IsLetterOrDigit(c) || c == '-' ? c : '_');
-            i.ReportPath = Path.Combine(Dir, i.When.ToString("yyyy-MM-dd_HH-mm-ss") + "_" + name + "_" + i.Pid + ".html");
-            File.WriteAllText(i.ReportPath, Html(i), new UTF8Encoding(true));
-        }
-
-        public static string Html(Incident i)
-        {
-            bool block = i.Risk == Risk.Block;
-            StringBuilder b = new StringBuilder();
-            b.Append("<!DOCTYPE html><html lang=\"").Append(L.Current).Append("\"><head><meta charset=\"utf-8\"><title>").Append(E(L.F("Report: {0}", i.Program.File))).Append("</title><style>")
-             .Append("body{font:16px/1.55 'Segoe UI',sans-serif;max-width:820px;margin:32px auto;padding:0 20px;color:#1c1c1c;background:#fff}")
-             .Append("h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 8px}.w{padding:12px 16px;border-radius:6px;margin:16px 0;color:#fff;background:").Append(block ? "#a32020" : "#8a6100").Append("}")
-             .Append("table{border-collapse:collapse;width:100%}td{padding:7px 10px;border-bottom:1px solid #ddd;vertical-align:top;overflow-wrap:anywhere}td.p{text-align:right;white-space:nowrap;font-weight:600}li{overflow-wrap:anywhere}.g{color:#5a5a5a}</style></head><body>");
-            b.Append("<h1>").Append(E(i.Program.File)).Append("</h1><div class=\"g\">").Append(i.When.ToString("yyyy-MM-dd HH:mm:ss")).Append("</div>");
-            b.Append("<div class=\"w\">").Append(block ? L.T("High risk: this program behaves like a data stealer.") : L.T("Warning: this program behaves unusually.")).Append("</div>");
-
-            b.Append("<h2>" + E(L.T("Why")) + "</h2><table>");
-            foreach (Reason r in i.Reasons) b.Append("<tr><td>").Append(E(r.Text)).Append("</td><td class=\"p\">").Append(r.Points > 0 ? "+" : "").Append(r.Points).Append("</td></tr>");
-            b.Append("<tr><td><b>").Append(E(L.F("Total (warning from {0}, block from {1})", GuardEngine.WarnAt, GuardEngine.BlockAt))).Append("</b></td><td class=\"p\">").Append(i.Score).Append("</td></tr></table>");
-
-            b.Append("<h2>" + E(L.T("What Straznik did")) + "</h2><ul>");
-            foreach (string a in i.Actions) b.Append("<li>").Append(E(a)).Append("</li>");
-            b.Append("</ul><h2>" + E(L.T("What you can do")) + "</h2><ul>");
-            foreach (string a in Advice(i)) b.Append("<li>").Append(E(a)).Append("</li>");
-            b.Append("</ul>");
-
-            b.Append("<h2>").Append(E(L.T("Program"))).Append("</h2><table>");
-            Row(b, L.T("File"), i.Program.Path); Row(b, L.T("Signature"), i.Program.Signature); Row(b, L.T("Started by"), i.StartedBy ?? L.T("unknown")); Row(b, L.T("Process ID"), i.Pid.ToString());
-            b.Append("</table>");
-
-            List(b, L.T("Files it read"), i.Files.Select(f => GuardSession.DosPath(f)).ToList(), 60);
-            List(b, L.T("Files it changed"), i.Changed.Select(f => GuardSession.DosPath(f)).ToList(), 60);
-            List(b, L.T("What the samples contain (the data itself is not stored)"), i.Samples.Select(f => GuardSession.DosPath(f)).ToList(), 20);
-            b.Append("<h2>" + E(L.T("Data sent")) + "</h2><p>").Append(i.Sent == 0 ? L.T("The program had sent nothing by the time this report was saved.") : L.F("After reading the files, the program sent {0}.", GuardEngine.Size(i.Sent))).Append("</p>");
-            List(b, L.T("Addresses it sent to"), i.Addresses, 30);
-
-            b.Append("<h2>").Append(E(L.T("What this report cannot know"))).Append("</h2><p class=\"g\">").Append(E(L.T("Network traffic is encrypted, so the exact contents cannot be seen. Straznik infers from which files the program read and how much it sent afterwards. A legitimate program, such as a backup tool, can look similar."))).Append("</p></body></html>");
-            return b.ToString();
-        }
-
-        private static void Row(StringBuilder b, string name, string value) { b.Append("<tr><td>").Append(E(name)).Append("</td><td>").Append(E(value)).Append("</td></tr>"); }
-
-        private static void List(StringBuilder b, string title, List<string> items, int max)
-        {
-            if (items.Count == 0) return;
-            b.Append("<h2>").Append(E(title)).Append("</h2><ul>");
-            foreach (string s in items.Take(max)) b.Append("<li>").Append(E(s)).Append("</li>");
-            if (items.Count > max) b.Append("<li>").Append(E(L.F("and {0} more", items.Count - max))).Append("</li>");
-            b.Append("</ul>");
-        }
-
-        private static List<string> Advice(Incident i)
-        {
-            List<string> r = new List<string>();
-            r.Add(L.T("If you do not know this program, end it in Straznik and scan the computer with an antivirus."));
-            r.Add(Trust.CanTrust(i.Program) ? L.T("If you know it and this is normal, choose \"Restore and trust\".") : L.T("If you started it yourself, choose \"Restore once\". Straznik does not trust interpreters permanently, because any script could then use them."));
-            if (i.Broken > 0) r.Add(L.T("Unplug external drives and pause cloud sync now, so that good copies are not overwritten. Restore the damaged files from a backup or from the version history of your cloud drive."));
-            if (i.Sent >= 1024)
-            {
-                if (i.Kinds.Contains(Kind.Browser)) r.Add(L.T("Browser passwords may have leaked. Change them on another device, starting with email and banking, and sign out of all sessions."));
-                if (i.Kinds.Contains(Kind.Wallet)) r.Add(L.T("Move the funds to a new wallet with a different key."));
-                if (i.Kinds.Contains(Kind.Messenger)) r.Add(L.T("Sign out all devices in the messenger settings."));
-                if (i.Kinds.Contains(Kind.Keys)) r.Add(L.T("Revoke the keys and tokens from the file list and create new ones."));
-                if (i.Samples.Any(s => s.Contains("PESEL"))) r.Add(L.T("The files contained a Polish national ID number. Consider blocking it (PESEL) in the mObywatel app."));
-            }
-            return r;
         }
     }
 }
