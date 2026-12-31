@@ -781,18 +781,21 @@ namespace Straznik
         private static void OwnSafety(string dir)
         {
             HashSet<string> off = new HashSet<string> { "mic-user-turned-off" }; string[] all = { "cam", "mic", "mic-user-turned-off" };
-            Func<string, bool> a = Devices.IsOff, b = Devices.TurnOff, c = Devices.TurnOn;
+            Func<string, bool> a = Devices.IsOff, b = Devices.TurnOff, c = Devices.TurnOn, here = Devices.IsHere; HashSet<string> gone = new HashSet<string>();
             try
             {
-                Devices.IsOff = off.Contains; Devices.TurnOff = off.Add; Devices.TurnOn = off.Remove;
+                Devices.IsHere = delegate(string x) { return !gone.Contains(x); }; Devices.IsOff = off.Contains; Devices.TurnOff = off.Add; Devices.TurnOn = off.Remove;
                 Check("devices: all of them can be turned off", Devices.Disable(all) == 3 && off.Count == 3);
                 Check("devices: turning off twice changes nothing", Devices.Disable(all) == 3 && off.Count == 3);
                 Devices.Recover();                                            // also what happens after a crash: only the note file is used
                 Check("devices: only what Straznik turned off comes back", off.SetEquals(new string[] { "mic-user-turned-off" }) && !File.Exists(Path.Combine(Store.Dir, "disabled-devices.txt")));
+                Devices.Disable(all); gone.Add("mic"); Devices.IsOff = delegate(string x) { return off.Contains(x) && !gone.Contains(x); }; Devices.TurnOn = delegate(string x) { return !gone.Contains(x) && off.Remove(x); }; Devices.Recover();
+                bool waits = off.Contains("mic") && !off.Contains("cam") && File.ReadAllLines(Path.Combine(Store.Dir, "disabled-devices.txt")).SequenceEqual(new string[] { "mic" });
+                gone.Clear(); Devices.Recover(); Check("devices: a microphone unplugged at the wrong moment is given back later", waits && !off.Contains("mic") && !File.Exists(Path.Combine(Store.Dir, "disabled-devices.txt")));
                 Devices.TurnOff = delegate { return false; };
                 Check("devices: a device that refuses is not on the list", Devices.Disable(new string[] { "cam" }) == 0 && !File.Exists(Path.Combine(Store.Dir, "disabled-devices.txt")));
             }
-            finally { Devices.IsOff = a; Devices.TurnOff = b; Devices.TurnOn = c; }
+            finally { Devices.IsOff = a; Devices.TurnOff = b; Devices.TurnOn = c; Devices.IsHere = here; }
 
             Stopwatch w = Stopwatch.StartNew();
             int r = Patience.Try(delegate { Thread.Sleep(1500); return 1; }, 7, 100);

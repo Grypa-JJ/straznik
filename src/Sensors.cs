@@ -342,6 +342,7 @@ namespace Straznik
         }
 
         public static bool Switch(string id, bool on) { try { return ((IPolicy)new Policy()).SetEndpointVisibility(id, on ? 1 : 0) == 0 && IsOff(id) != on; } catch (COMException) { return false; } catch (InvalidCastException) { return false; } }
+        public static bool IsHere(string id) { IDevice d; int state; try { return ((IEnumerator)new Enumerator()).GetDevice(id, out d) == 0 && d.GetState(out state) == 0 && state != 4; } catch (COMException) { return false; } }      // 4: not connected now
         public static bool IsOff(string id) { IDevice d; int state; try { return ((IEnumerator)new Enumerator()).GetDevice(id, out d) == 0 && d.GetState(out state) == 0 && state == 2; } catch (COMException) { return false; } }
 
         [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -513,6 +514,7 @@ namespace Straznik
 
         // Replaced by the tests, so that they never touch real devices.
         public static Func<string, bool> IsOff = delegate(string id) { string m = Ear(id); if (m != null) return MicCover.IsOff(m); uint d, st, pr; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Get_DevNode_Status(out st, out pr, d, 0) == 0 && pr == 22; };
+        public static Func<string, bool> IsHere = delegate(string id) { string m = Ear(id); if (m != null) return MicCover.IsHere(m); uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0; };
         public static Func<string, bool> TurnOff = delegate(string id) { string m = Ear(id); if (m != null) return MicCover.Switch(m, false); uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Disable_DevNode(d, 5) == 0; };
         public static Func<string, bool> TurnOn = delegate(string id) { string m = Ear(id); if (m != null) return MicCover.Switch(m, true); uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Enable_DevNode(d, 0) == 0; };
 
@@ -545,13 +547,13 @@ namespace Straznik
             }
         }
 
-        // Switches on only what Straznik switched off.
+        // Switches on only what Straznik switched off. What is not connected now stays on the list, or it would be off for good: it is switched on the next time.
         public static void GiveBack(IEnumerable<string> ids)
         {
             lock (gate)
             {
                 HashSet<string> ours = Ours();
-                foreach (string id in ids.Where(ours.Contains).ToArray()) if (TurnOn(id) || !IsOff(id)) ours.Remove(id);
+                foreach (string id in ids.Where(ours.Contains).ToArray()) { bool on = TurnOn(id) || !IsOff(id); if (on && IsHere(id)) ours.Remove(id); }
                 Remember(ours);
             }
         }

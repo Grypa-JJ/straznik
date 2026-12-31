@@ -106,7 +106,7 @@ namespace Straznik
         internal void Pretend(string what)
         {
             picked.Clear();             pretend = what != "off"; status.Hide(); events.Items.Clear(); sensors.Items.Clear(); totals.Text = ""; DateTime now = DateTime.Now;
-            Incident i = new Incident(); i.When = now.Date.AddHours(9); i.Program = new ProgramFacts(); i.Program.File = "Notes"; i.Program.Path = "";
+            Incident i = new Incident(); i.When = now.Hour < 10 ? now.Date : now.Date.AddHours(9); i.Program = new ProgramFacts(); i.Program.File = "Notes"; i.Program.Path = "";       // always today and always in the past
             ListViewItem v = new ListViewItem(new string[] { "09:00:00", "Notes", L.T("information"), L.F("New in autostart ({0}): {1}", L.T("startup entry"), @"C:\x\notes.exe"), "" }); v.Tag = i; events.Items.Add(v);
             if (what == "camera" || what == "uses")
             {
@@ -136,7 +136,7 @@ namespace Straznik
             Func<string, string, string, string, bool, Access> has = delegate(string app, string what, string state, string doubt, bool ok) { Access a = new Access(); a.App = app; a.Path = @"C:\Apps\" + app + "\\" + app + ".exe"; a.What = what; a.State = state; a.Doubt = doubt; a.Allowed = ok; a.Settings = "ms-settings:privacy-webcam"; return a; };
             rights = new List<Access> { has("Assistant", "microphone", "allowed, like all ordinary programs", "Allowed, but never used.", true), has("Backup Helper", "starts with Windows", "allowed", "The author of the program is unknown: it has no valid signature.", true), has("Meeting", "camera", "allowed", null, true), has("Meeting", "microphone", "allowed", null, true), has("Weather", "location", "denied", null, false) };
             rights[0].Records = rights[2].Records = true; rights[2].Last = now.AddHours(-4); ShowAccess(); Pick(access, KeyOf(rights[0])); Pick(apps, l[0].Root);
-            Incident i = Thief(); i.When = now.AddMinutes(-4); i.Reasons.Add(new Reason("x", 60)); i.StartedBy = @"C:\Windows\explorer.exe"; i.Pid = 1; i.Frozen = true; ListViewItem v = new ListViewItem(new string[] { "", i.Program.File, L.T("high") + " (100)", Plain.What(i), L.T("frozen") }); v.Tag = i; events.Items.Insert(0, v); Pick(events, i);
+            Incident i = Thief(); i.When = now; i.Reasons.Add(new Reason("x", 60)); i.StartedBy = @"C:\Windows\explorer.exe"; i.Pid = 1; i.Frozen = true; ListViewItem v = new ListViewItem(new string[] { "", i.Program.File, L.T("high") + " (100)", Plain.What(i), L.T("frozen") }); v.Tag = i; events.Items.Insert(0, v); Pick(events, i);
             Incident old = new Incident(); old.When = now.AddDays(-3); old.Risk = Risk.Warning; old.Program = new ProgramFacts(); old.Program.File = "sync.exe"; old.Program.Path = @"C:\Apps\Sync\sync.exe"; old.Kinds.Add(Kind.Browser); v = new ListViewItem(new string[] { "", "sync.exe", L.T("warning") + " (45)", Plain.What(old), L.T("not blocked") + " (" + L.T("earlier") + ")" }); v.Tag = old; events.Items.Add(v);
             guardInfo.Text = L.F("Protection is on. Events checked: {0}, lost: {1}, restarts: {2}.", 18240, 0, 0); totals.Text = L.F("Last 30 days: protection on for {0} h, warnings {1}, frozen {2}, would have been frozen {3}. You undid {4} and ended {5}. These numbers never leave this computer.", 212, 3, 1, 0, 0, 1);
             string[] who = { "Meeting", "Notes", "Assistant" }; AskState[] said = { AskState.Asking, AskState.Ended, AskState.Denied };

@@ -21,7 +21,7 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); exit 1 }
           Get-Content result.txt -Encoding UTF8
           if ($p.ExitCode -ne 0) { exit 1 }
-          "$((Get-FileHash Straznik.exe -Algorithm SHA256).Hash.ToLower())  Straznik.exe" | Out-File Straznik.exe.sha256 -Encoding ascii
+          [IO.File]::WriteAllText("$pwd\Straznik.exe.sha256", "$((Get-FileHash Straznik.exe -Algorithm SHA256).Hash.ToLower())  Straznik.exe`n")
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: Straznik.exe
@@ -30,3 +30,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" Straznik.exe Straznik.exe.sha256 --prerelease --title "Straznik $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+      # What people will download, checked the way they can check it.
+      - name: Check the published file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir published && cd published
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          sha256sum -c Straznik.exe.sha256
+          gh attestation verify Straznik.exe --repo "$GITHUB_REPOSITORY"

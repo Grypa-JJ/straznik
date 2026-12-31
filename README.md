@@ -55,7 +55,7 @@ This is off at first. Choose **Ask me every time** in Events > Camera and microp
 3. **Allow this time**: the program continues. When it stops using the device for 10 seconds, the permission ends and the next use asks again.
 4. **Deny**, or no answer within a minute: a program that wanted the microphone hears silence. A program that wanted the camera loses it, because Straznik disconnects the camera for a moment.
 
-There is also a mode that turns the devices off completely, as Windows Settings and Device Manager do, for as long as Straznik is running. Devices you turned off yourself stay off. If the computer loses power in this mode, the microphones stay off until you start Straznik again or turn them on in the sound settings of Windows.
+There is also a mode that turns the devices off completely, as Windows Settings and Device Manager do, for as long as Straznik is running. Devices you turned off yourself stay off. If the computer loses power in this mode, the microphones stay off until you start Straznik again or turn them on in the sound settings of Windows. The same is true for a microphone that was unplugged when you closed Straznik: plug it in and start Straznik again.
 
 Permission is given to a program, not to a website: if you allow your browser, Straznik cannot tell which page is using the camera. The browser asks about that itself.
 
@@ -155,7 +155,7 @@ The File protection page also counts warnings, frozen programs and how often you
 
 [THREAT_MODEL.md](THREAT_MODEL.md) lists the tricks we know, including the ones that still work.
 
-Straznik does not connect to the internet, so it cannot tell you about a new version. After three months it reminds you to look, and **Settings > Check for a new version** opens the page in your browser. [PRIVACY.md](PRIVACY.md) says what it keeps on your computer.
+Straznik does not connect to the internet, so it cannot tell you about a new version. After three months it reminds you to look, and **Settings > New version** opens the page in your browser. [PRIVACY.md](PRIVACY.md) says what it keeps on your computer.
 
 ## Join in
 
@@ -163,9 +163,9 @@ Straznik is free, open source (MIT) and looking for people and AI agents who wan
 
 ## Install
 
-**There is no ready file to download yet.** For now, build it yourself as described below; it takes a few seconds. Then start `Straznik.exe` and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.
+Download `Straznik.exe` from the newest [release](https://github.com/Grypa-JJ/straznik/releases), or build it yourself as described below; it takes a few seconds. Start it and choose **Settings > Start with Windows > Install**. Your account needs administrator rights. You can also just run the file without installing it.
 
-Files from future [releases](https://github.com/Grypa-JJ/straznik/releases) will be built from this source code by GitHub Actions, and `gh attestation verify Straznik.exe --repo Grypa-JJ/straznik` will confirm it. They are not signed with a paid certificate, so Windows may warn that the publisher is unknown.
+The file is built from this source code by GitHub Actions, and `gh attestation verify Straznik.exe --repo Grypa-JJ/straznik` confirms it. It is not signed with a paid certificate, so Windows may warn that the publisher is unknown. Straznik is a beta: it can be wrong and stop a program that did nothing bad, and you can let the program go again.
 
 Uninstall it in Straznik's settings or in the Windows list of apps. That removes the program, its settings, reports, decoy files and firewall rules.
 
