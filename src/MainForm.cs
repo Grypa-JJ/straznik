@@ -28,7 +28,7 @@ namespace Straznik
         private readonly TabControl about = new TabControl();
         private readonly ComboBox cmbAccess = new ComboBox(), cmbApps = new ComboBox();
         private Dictionary<string, ScanResult> ratings = new Dictionary<string, ScanResult>();
-        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button(), btnTake = new Button(), btnGive = new Button();
+        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button(), btnTake = new Button(), btnGive = new Button(), btnProblem = new Button();
         private readonly Activity activity = new Activity();
         private List<Access> rights = new List<Access>();
         private List<string> cutOff = new List<string>();
@@ -128,6 +128,7 @@ namespace Straznik
             activity.Load();
             RefreshApps(true); RefreshShields(); timer.Start(); health.Start(); ShowTotals();
             if (admin) ShowTrusted();
+            if (start.Length == 0 && !File.Exists(WelcomeFile) && Visible) WelcomeWindow().Show(this);
             bool auto = start == "--tray" || (Straznik.Setup.RunningInstalled && admin);
             if (auto || start == "--guard") StartGuard();
             if (start == "--guard") tabs.SelectedIndex = 1;
@@ -469,6 +470,54 @@ namespace Straznik
             return p;
         }
 
+        // ---- the first start ----
+        private static string WelcomeFile { get { return Path.Combine(Store.Dir, "welcome.txt"); } }
+
+        public Form WelcomeWindow()
+        {
+            string[] titles = { L.T("What Straznik does"), L.T("What it does not do"), L.T("The first week") };
+            string[] texts = {
+                L.T("It shows which programs reach for your saved passwords, keys and documents, how much they send to the internet afterwards and whether they encrypt your files.\n\nIt can stop such a program. A stopped program loses nothing and can be let go again.\n\nThe Apps tab has a card for every app: what it may do and what it did. The camera and microphone can ask you every time."),
+                L.T("It is not an antivirus. Keep yours on: Straznik works next to it.\n\nIt does not see what exactly was sent, because the connection is encrypted. It tells facts and guesses apart.\n\nIt reacts, it does not prevent: a fast program may send a little before it is stopped. It can also be wrong.\n\nNothing about you leaves this computer. There is no account and no statistics."),
+                L.T("At first Straznik only watches. It stops at once only what can hardly be a mistake, such as a program encrypting your documents.\n\nAfter seven days it shows what it would have stopped, and you decide.\n\nFile protection needs administrator rights. You can turn it on in the File protection tab, or install Straznik in Settings so that it starts with Windows.") };
+            Form f = new Form(); int at = 0;
+            f.Text = "Straznik"; f.Icon = Icon; f.Font = Font; f.StartPosition = FormStartPosition.CenterScreen; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(600, 380);
+            Label title = new Label(), text = new Label(); Button back = new Button(), next = new Button();
+            title.Dock = DockStyle.Top; title.Height = 56; title.Padding = new Padding(20, 18, 20, 0); title.Font = new Font(Font.FontFamily, 14, FontStyle.Bold);
+            text.Dock = DockStyle.Fill; text.Padding = new Padding(20, 8, 20, 0);
+            Action show = delegate { title.Text = titles[at]; text.Text = texts[at]; back.Enabled = at > 0; next.Text = at < 2 ? L.T("Next") : L.T("Start"); };
+            FlowLayoutPanel bar = Bar(Setup(back, L.T("Back"), delegate { at--; show(); }), Setup(next, L.T("Next"), delegate { if (at < 2) { at++; show(); } else f.Close(); }));
+            bar.Dock = DockStyle.Bottom; f.AcceptButton = next;
+            f.Controls.Add(text); f.Controls.Add(title); f.Controls.Add(bar); show();
+            f.FormClosed += delegate { try { Directory.CreateDirectory(Store.Dir); File.WriteAllText(WelcomeFile, "seen"); } catch (IOException) { } catch (UnauthorizedAccessException) { } };
+            return f;
+        }
+
+        // ---- telling the author about a problem ----
+        // Written here and shown in full. Straznik sends nothing: you copy it if you want to.
+        public string ProblemText()
+        {
+            Totals t = History.Count(DateTime.Now.AddDays(-30)); GuardSession g = guard;
+            StringBuilder b = new StringBuilder();
+            b.AppendLine("Straznik " + Application.ProductVersion + (Straznik.Setup.RunningInstalled ? ", installed" : ", portable") + (admin ? ", administrator" : ", ordinary user") + ", language " + L.Current);
+            b.AppendLine("Windows " + Environment.OSVersion.Version + " " + (Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID", "") as string) + ", .NET " + Environment.Version + ", processors " + Environment.ProcessorCount);
+            b.AppendLine("Protection: " + (g == null ? "off" : "on, events " + g.Events + ", lost " + g.Lost + ", restarts " + g.Restarts + ", " + g.Diagnostics) + ", mode " + mode + ", camera and microphone " + (admin ? Trust.Get("Sensors", 0).ToString() : "?"));
+            b.AppendLine("Last 30 days: hours " + t.Hours + ", warnings " + t.Warnings + ", frozen " + t.Frozen + ", would freeze " + t.Would + ", undone " + t.Undone + ", ended " + t.Ended);
+            b.AppendLine("Checks that did not finish: " + Patience.Stuck + ", trusted programs: " + trusted.Items.Count);
+            return new Reports.Mask(true, new string[0]).Text(b.ToString());
+        }
+
+        private void ShowProblem()
+        {
+            Form f = new Form(); f.Text = L.T("Report a problem"); f.Icon = Icon; f.Font = Font; f.StartPosition = FormStartPosition.CenterParent; f.ClientSize = new Size(720, 400); f.MinimizeBox = false;
+            TextBox box = new TextBox(); box.Multiline = true; box.ScrollBars = ScrollBars.Vertical; box.Dock = DockStyle.Fill;
+            box.Text = L.T("What happened:") + "\r\n\r\n\r\n" + L.T("What should have happened:") + "\r\n\r\n\r\n---\r\n" + ProblemText();
+            FlowLayoutPanel bar = Bar(Setup(new Button(), L.T("Copy"), delegate { Clipboard.SetText(box.Text); status.Text = L.T("Copied."); }), Setup(new Button(), L.T("Open the project page"), delegate { Sys.OpenAsUser("https://github.com/Grypa-JJ/straznik/issues"); }));
+            bar.Dock = DockStyle.Bottom;
+            f.Controls.Add(box); f.Controls.Add(Note(L.T("Straznik sends nothing. This is all it would tell: no names of programs, files or people. Add your description, copy the text and paste it where you want. Everyone can read what you post on the project page."))); f.Controls.Add(bar);
+            f.Show(this);
+        }
+
         private TabPage SettingsPage()
         {
             TabPage p = new TabPage(L.T("Settings"));
@@ -479,7 +528,7 @@ namespace Straznik
             cmbLang.Items.AddRange(new object[] { "English", "Polski" }); cmbLang.SelectedIndex = L.Current == "pl" ? 1 : 0;
             cmbLang.SelectionChangeCommitted += delegate { L.Save(cmbLang.SelectedIndex == 1 ? "pl" : "en"); status.Text = L.T("The language changes after Straznik is restarted."); };
             p.Controls.Add(trusted);
-            p.Controls.Add(Bar(Setup(btnForget, L.T("Delete what was recorded about apps"), delegate { activity.Forget(); ShowDetails(); status.Text = L.T("Deleted."); }), Setup(btnUntrust, L.T("Stop trusting"), delegate
+            p.Controls.Add(Bar(Setup(btnProblem, L.T("Report a problem"), delegate { ShowProblem(); }), Setup(btnForget, L.T("Delete what was recorded about apps"), delegate { activity.Forget(); ShowDetails(); status.Text = L.T("Deleted."); }), Setup(btnUntrust, L.T("Stop trusting"), delegate
             {
                 if (trusted.SelectedItems.Count == 0) { status.Text = L.T("Select a program first."); return; }
                 Trust.Remove((string)trusted.SelectedItems[0].Tag); ShowTrusted();

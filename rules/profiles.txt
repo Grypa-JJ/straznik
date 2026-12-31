@@ -1,0 +1,13 @@
+# Programs that read and send many documents by design, so Straznik does not warn about documents for them.
+# Both the program name and the company in its digital signature must match. A Store app is named by its package.
+# Passwords, keys, wallets, decoy files and encrypting your documents are never covered, whatever is written here.
+#
+# program | signed by | how the name of the company was checked | what the program does
+OneDrive.exe | Microsoft Corporation | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+GoogleDriveFS.exe | Google LLC | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+Dropbox.exe | Dropbox, Inc | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+Nextcloud.exe | Nextcloud GmbH | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+pCloud.exe | pCloud International AG | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+Box.exe | Box, Inc. | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+ProtonDrive.exe | Proton AG | signature read from an installed copy, 2026-12-31 | keeps folders in the cloud
+Duplicati.CommandLine.exe | Duplicati Inc. | signature read from an installed copy, 2026-12-31 | makes backups

@@ -35,13 +35,23 @@ namespace Straznik
             return path == null ? null : OfFile(path);
         }
 
+        private static string KeyOf(string path)
+        {
+            try { FileInfo fi = new FileInfo(path); return path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; } catch (IOException) { return path; }
+        }
+
+        // The size and the date can be forged, so what is known about a file that ordinary programs can replace is checked again.
+        private static ProgramFacts Known(string key, bool old)
+        {
+            ProgramFacts f;
+            lock (cache) return cache.TryGetValue(key, out f) && (old || f.SafePlace || (DateTime.UtcNow - f.CheckedAt).TotalMinutes < 5) ? f : null;
+        }
+
         public static ProgramFacts OfFile(string path)
         {
-            string key;
-            try { FileInfo fi = new FileInfo(path); key = path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; } catch (IOException) { key = path; }
-            ProgramFacts f;
-            // The size and the date can be forged, so what is known about a file that ordinary programs can replace is checked again.
-            lock (cache) if (cache.TryGetValue(key, out f) && (f.SafePlace || (DateTime.UtcNow - f.CheckedAt).TotalMinutes < 5)) return f;
+            string key = KeyOf(path);
+            ProgramFacts f = Known(key, false);
+            if (f != null) return f;
             f = Describe(path, Sys.Signature(path));
             lock (cache) { if (cache.Count > 5000) cache.Clear(); cache[key] = f; }
             return f;
@@ -49,6 +59,41 @@ namespace Straznik
 
         // The same, but never waits long: a program can hold its own file so that checking it takes forever. Then it counts as unsigned.
         public static ProgramFacts OfFile(string path, int maxMs) { return Patience.Try(delegate { return OfFile(path); }, null, maxMs) ?? Describe(path, "unknown"); }
+
+        // A check that has begun. Claims: 0 the file has not been opened yet, 1 it carries a signature, -1 it does not.
+        private sealed class Check { public readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew(); public readonly System.Threading.ManualResetEvent Done = new System.Threading.ManualResetEvent(false); public volatile int Claims; }
+        private static readonly Dictionary<string, Check> running = new Dictionary<string, Check>(StringComparer.OrdinalIgnoreCase);
+
+        // For protection, which cannot wait. Checking the signature of a big program takes seconds on a busy computer. Until it is known, the program is
+        // "pending", but only for a while: otherwise a huge file or one that is held open would never be rated.
+        public static ProgramFacts Soon(string path)
+        {
+            string key = KeyOf(path);
+            ProgramFacts f = Known(key, false);
+            if (f != null) return f;
+            Check c; bool mine = false;
+            lock (running) if (!running.TryGetValue(path, out c)) { if (running.Count >= 30) return Describe(path, "unknown"); running[path] = c = new Check(); mine = true; }
+            if (mine)
+            {
+                Check now = c;
+                System.Threading.Tasks.Task.Factory.StartNew(delegate
+                {
+                    try { now.Claims = Sys.CarriesSignature(path) ? 1 : -1; OfFile(path); }
+                    catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    finally { lock (running) running.Remove(path); now.Done.Set(); }
+                }, System.Threading.Tasks.TaskCreationOptions.LongRunning);
+            }
+            long age = c.Age.ElapsedMilliseconds;
+            if (age < 300) c.Done.WaitOne((int)(300 - age));
+            f = Known(key, false);
+            if (f != null) return f;
+            bool wait = Waiting(c.Claims, c.Age.ElapsedMilliseconds);
+            if (wait && (f = Known(key, true)) != null) return f;           // known, only due for another check
+            f = Describe(path, "unknown"); f.Pending = wait;
+            return f;
+        }
+
+        public static bool Waiting(int claims, long ms) { return claims == 1 ? ms < 15000 : claims == 0 && ms < 3000; }
 
         // A helper that came with a browser, such as its updater, may read what the browser reads. Being in the same folder is not enough: both must be signed by the same company.
         // Not for Microsoft: PowerShell has the same signature as Edge.

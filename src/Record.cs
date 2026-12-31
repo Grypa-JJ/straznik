@@ -23,7 +23,7 @@ namespace Straznik
                 lock (gate)
                 {
                     w.WriteLine(string.Join("\t", new string[] { i.When.ToString("HH:mm:ss"), Reaction.Freezes(i, Reaction.Observe) ? "FREEZE-FIRST-WEEK" : i.Risk == Risk.Block ? "FREEZE" : "warning", i.Score.ToString(), i.Program.Path, i.Program.Signature,
-                        i.Sent.ToString(), string.Join(" | ", i.Reasons.Select(r => r.Points + " " + r.Text).ToArray()) }).Replace("\r", " ").Replace("\n", " "));
+                        i.Sent.ToString(), string.Join(" | ", i.Reasons.Select(r => r.Points + " " + r.Text).ToArray()), string.Join(" | ", i.Files.Take(3).ToArray()) }).Replace("\r", " ").Replace("\n", " "));
                     w.Flush();
                 }
             }))

@@ -67,7 +67,9 @@ $groups = @{
         (App 'VS Code: open Documents' 'vscode' 'Microsoft.VisualStudioCode' "$pf\Microsoft VS Code\Code.exe|$la\Programs\Microsoft VS Code\Code.exe" "`"$docs`"")
         (App 'PuTTY' 'putty.install' 'PuTTY.PuTTY' "$pf\PuTTY\putty.exe" '')
         (App 'WinSCP' 'winscp.install' 'WinSCP.WinSCP' "$px\WinSCP\WinSCP.exe" '')
-        (App 'KeePassXC: open a database' 'keepassxc' 'KeePassXCTeam.KeePassXC' "$pf\KeePassXC\KeePassXC.exe" "`"$docs\passwords.kdbx`"" { "made-up`nmade-up" | & "$pf\KeePassXC\keepassxc-cli.exe" db-create -p "$docs\passwords.kdbx" 2>&1 | Out-Null; Start-Process $exe "`"$docs\passwords.kdbx`""; Start-Sleep 12 })
+        (App 'KeePassXC: open a database' 'keepassxc' 'KeePassXCTeam.KeePassXC' "$pf\KeePassXC\KeePassXC.exe" '' {
+            & "$pf\KeePassXC\keepassxc-cli.exe" db-create --set-key-file "$env:TEMP\made-up.key" "$docs\passwords.kdbx" 2>&1 | Out-Null
+            Start-Process $exe "--keyfile `"$env:TEMP\made-up.key`" `"$docs\passwords.kdbx`""; Start-Sleep 12 })
         (App 'Bitwarden' 'bitwarden' 'Bitwarden.Bitwarden' "$la\Programs\Bitwarden\Bitwarden.exe|$pf\Bitwarden\Bitwarden.exe" '')
         (App 'GitHub Desktop' 'github-desktop' 'GitHub.GitHubDesktop' "$la\GitHubDesktop\GitHubDesktop.exe" '')
         (App 'Postman' 'postman' 'Postman.Postman' "$la\Postman\Postman.exe" ''))
@@ -115,7 +117,9 @@ $rec = Start-Process (Resolve-Path $Exe) "--record --out `"$out`" --stop `"$stop
 Start-Sleep 3
 if ($rec.HasExited) { Write-Output 'The recorder did not start'; exit 1 }
 $hasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
-$status = foreach ($a in $groups[$Group]) {
+Write-Output "== APPS ($Group)"
+foreach ($a in $groups[$Group]) {
+    Write-Output "...$($a.Name)"
     $t = Get-Date; $exe = Find $a.Path
     if (-not $exe -and $a.Choco) { & choco install $a.Choco -y --no-progress --limit-output --timeout 240 2>&1 | Out-Null; $exe = Find $a.Path }
     if (-not $exe -and $a.Winget -and $hasWinget) { & winget install --id $a.Winget -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-Null; $exe = Find $a.Path }
@@ -133,7 +137,6 @@ $status = foreach ($a in $groups[$Group]) {
     NewProcesses $before | Where-Object { $_.ProcessName -notmatch '^(svchost|conhost|MsMpEng|choco|WmiPrvSE|rclone)$' } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 Set-Content $stop 'x'; $null = $rec.WaitForExit(15000)
-Write-Output "== APPS ($Group)"; $status
 Write-Output '== SEEN'; Get-Content $out -Encoding UTF8
 Write-Output '== LOAD'
 $l = Import-Csv "$out.load" -Delimiter "`t"; $cpu = $l | ForEach-Object { [double]::Parse($_.'cpu percent of one core', [Globalization.CultureInfo]::InvariantCulture) }

@@ -44,6 +44,11 @@ namespace Straznik
                 Form r = f.ReviewWindow(new System.Collections.Generic.Dictionary<string, int> { { @"C:\Users\x\AppData\Local\Programs\backup\backup.exe", 4 }, { @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", 1 } });
                 Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
             }
+            if (mode == "--shot" && Opt(args, "--tab") == "welcome")
+            {
+                if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
+                Form r = f.WelcomeWindow(); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
+            }
             if (mode == "--shot") { if (Opt(args, "--lang") != null) { L.Load(Opt(args, "--lang")); f.Dispose(); f = new MainForm(mode); } Shot(f, Opt(args, "--out"), Opt(args, "--tab")); }
             Application.Run(f);
             return 0;

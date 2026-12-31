@@ -116,6 +116,8 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 - Browsers and the helpers that came with them may read their own passwords, and SSH tools their own keys, but only if they are signed or installed where only an administrator can write. A renamed `chrome.exe` does not pass.
 - Signed programs are never frozen just for reading documents, unless they run from Downloads or a temporary folder. Windows components are left alone, but only if Microsoft's signature confirms what they are.
 - A program that uses a script or a Windows tool to do the copying is rated as if it had read the files itself. A program that picks up a copy made by another one is rated the same way.
+- Sync and backup programs may read and send documents, but only those on a [short list](rules/profiles.txt), and only if the company in their digital signature matches. The list never covers passwords, keys, decoy files or damaged documents.
+- All processes of an unknown program share one count, so starting it again does not reset the points.
 - Interpreters can be allowed once, but never trusted for good, because any script could then use that trust.
 - If Windows stops delivering events, Straznik notices within seconds, tells you and starts again.
 - Samples are checked on your computer. Reports say *what kind* of data was found and never include the data itself.
@@ -130,10 +132,14 @@ After seven days it shows you that list. You tick the programs you know and choo
 
 The File protection tab also counts warnings, frozen programs and how often you undid a freeze, so you can see how often Straznik is wrong. These numbers stay on your computer.
 
+### If something does not work
+
+**Settings > Report a problem** prepares a text with the version, the state of protection and a few numbers. It has no names of programs, files or people, you see all of it, and Straznik does not send it anywhere.
+
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 2 to 7 KB out, and simulated ransomware destroyed 18 to 27 of 300 files before it was stopped. Keep backups.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 1 to 3 KB out, and simulated ransomware destroyed about 10 of 300 files before it was stopped. Keep backups.
 - **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. The record is also kept where ordinary programs can change it, so malware written to fool Straznik could hide its use of the camera. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
 - It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed.

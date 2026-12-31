@@ -26,7 +26,8 @@ jobs:
       - name: Let Defender see the disk
         if: matrix.part == 'defender'
         shell: powershell
-        run: (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { "excluded before: $_"; Remove-MpPreference -ExclusionPath $_ }
+        run: |
+          (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { "excluded before: $_"; Remove-MpPreference -ExclusionPath $_ }
       - name: Run
         shell: powershell
         run: |

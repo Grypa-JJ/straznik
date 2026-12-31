@@ -330,6 +330,23 @@ namespace Straznik
         [DllImport("wintrust.dll")]
         private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref TrustData data);
 
+        // Whether the file has a place for a signature at all. Reads only the beginning, so it is quick for a file of any size. Says nothing about whether the signature is good.
+        public static bool CarriesSignature(string exe)
+        {
+            byte[] b = new byte[4096]; int n = 0, r;
+            using (FileStream fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
+            return CarriesSignature(b, n);
+        }
+
+        public static bool CarriesSignature(byte[] b, int n)
+        {
+            if (n < 0x40 || b[0] != 'M' || b[1] != 'Z') return false;
+            int pe = BitConverter.ToInt32(b, 0x3C);
+            if (pe < 0 || pe > n - 200) return false;
+            int entry = pe + 24 + (BitConverter.ToUInt16(b, pe + 24) == 0x20B ? 112 : 96) + 4 * 8;      // the fifth entry of the data directory: certificates
+            return BitConverter.ToInt32(b, pe) == 0x4550 && BitConverter.ToInt32(b, entry) != 0 && BitConverter.ToInt32(b, entry + 4) > 0;
+        }
+
         public static string Signature(string exe)
         {
             if (exe == null || !File.Exists(exe)) return "unknown";

@@ -16,6 +16,15 @@ namespace Straznik
         public const int WarnAt = 50, BlockAt = 80, MassFiles = 40, SlowFiles = 200, MinBroken = 3, EarlyFiles = 2000, MaxTraces = 100000;
         private static readonly TimeSpan MassWindow = TimeSpan.FromSeconds(60), SlowWindow = TimeSpan.FromHours(1), CaseLife = TimeSpan.FromHours(1), WarnQuiet = TimeSpan.FromMinutes(30);
 
+        // What happened to your documents. Processes of one unknown program share it, so starting the program again does not reset the count.
+        private sealed class Papers
+        {
+            public Dictionary<string, DateTime> Docs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase), Changed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, int> Tested = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            public HashSet<string> Broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public long Bytes; public bool Mass, Slow, MassChange; public DateTime Last;
+        }
+
         private sealed class Case
         {
             public ProgramFacts P;
@@ -23,13 +32,18 @@ namespace Straznik
             public Dictionary<Kind, string> Secrets = new Dictionary<Kind, string>();       // kind -> sentence for the report
             public Kind StolenKind; public string StolenLabel;                               // what a copy made by this program would contain
             public List<string> SecretFiles = new List<string>();
-            public Dictionary<string, DateTime> Docs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-            public Dictionary<string, DateTime> Changed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-            public Dictionary<string, int> Tested = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            public HashSet<string> Broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public Papers D = new Papers();
+            public Dictionary<string, DateTime> Docs { get { return D.Docs; } }
+            public Dictionary<string, DateTime> Changed { get { return D.Changed; } }
+            public Dictionary<string, int> Tested { get { return D.Tested; } }
+            public HashSet<string> Broken { get { return D.Broken; } }
+            public long DocBytes { get { return D.Bytes; } set { D.Bytes = value; } }
+            public bool Mass { get { return D.Mass; } set { D.Mass = value; } }
+            public bool Slow { get { return D.Slow; } set { D.Slow = value; } }
+            public bool MassChange { get { return D.MassChange; } set { D.MassChange = value; } }
             public string Before; public int Checked;           // the document changed last, and how many were checked right after the change
-            public long DocBytes, Sent;
-            public bool Mass, Slow, MassChange, Dirty;
+            public long Sent;
+            public bool Dirty;
             public bool Many { get { return Mass || Slow; } }
             public HashSet<string> Ips = new HashSet<string>(), Sampled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, List<string>> Found = new Dictionary<string, List<string>>();
@@ -37,11 +51,13 @@ namespace Straznik
             public string Browser;                             // started without a window
             public HashSet<int> Helpers = new HashSet<int>();   // processes that sent data for this program
             public Incident Reported;
+            public List<KeyValuePair<string, Sensitive>> Later = new List<KeyValuePair<string, Sensitive>>();      // reads that are fine only if the signature is
         }
 
         private sealed class Taint { public int Pid; public string From, Label; public Kind Kind; public DateTime At; }
 
         private readonly Dictionary<int, Case> cases = new Dictionary<int, Case>();
+        private readonly Dictionary<string, Papers> papers = new Dictionary<string, Papers>(StringComparer.OrdinalIgnoreCase);        // program -> documents touched by all its processes
         private readonly Dictionary<string, Taint> taints = new Dictionary<string, Taint>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<int, Dictionary<string, DateTime>> early = new Dictionary<int, Dictionary<string, DateTime>>();   // files a program created before it read anything important
         private readonly Dictionary<string, DateTime> warned = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
@@ -68,7 +84,7 @@ namespace Straznik
         // The user let this one process continue without trusting the program for good.
         public void AllowOnce(int pid, string path) { once[pid + "|" + path] = true; }
 
-        private bool Ignored(int pid, ProgramFacts p) { return once.ContainsKey(pid + "|" + p.Path) || trusted(p); }
+        private bool Ignored(int pid, ProgramFacts p) { return once.ContainsKey(pid + "|" + p.Path) || !p.Pending && trusted(p); }
 
         // The program a script or a copying tool works for: the nearest ancestor that is neither, and not Windows itself.
         private int Origin(int pid)
@@ -88,9 +104,39 @@ namespace Straznik
         private Case CaseOf(int pid, ProgramFacts p, DateTime now)
         {
             Case c;
-            if (!cases.TryGetValue(pid, out c) || !c.P.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase)) { c = new Case(); c.P = p; cases[pid] = c; }
-            c.Last = now;
+            if (!cases.TryGetValue(pid, out c) || !c.P.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase)) 
+            {
+                c = new Case(); c.P = p; cases[pid] = c;
+                Share(c);
+            }
+            c.Last = c.D.Last = now;
             return c;
+        }
+
+        // Processes of a program that is unsigned or runs from a suspicious folder count their documents together.
+        private void Share(Case c)
+        {
+            Papers d;
+            if (c.P.Pending || c.P.Signed && !c.P.RiskyPlace || c.P.Script || c.P.Tool) return;
+            if (!papers.TryGetValue(c.P.Path, out d)) { papers[c.P.Path] = c.D; return; }
+            if (d == c.D) return;
+            foreach (KeyValuePair<string, DateTime> x in c.D.Docs) d.Docs[x.Key] = x.Value;
+            foreach (KeyValuePair<string, DateTime> x in c.D.Changed) d.Changed[x.Key] = x.Value;
+            d.Broken.UnionWith(c.D.Broken); d.Bytes += c.D.Bytes; d.Mass |= c.D.Mass; d.Slow |= c.D.Slow; d.MassChange |= c.D.MassChange;
+            c.D = d;
+        }
+
+        // The signature was still being checked when the program was first seen. Returns false when there is nothing left to rate.
+        private bool Settle(int pid, Case c, DateTime now)
+        {
+            ProgramFacts p = facts(pid);
+            if (p == null || p.Pending || !p.Path.Equals(c.P.Path, StringComparison.OrdinalIgnoreCase)) return true;
+            c.P = p;
+            if (Ignored(pid, p) || p.Windows && !p.Script && !p.Tool) { cases.Remove(pid); return false; }
+            Share(c);
+            KeyValuePair<string, Sensitive>[] later = c.Later.ToArray(); c.Later.Clear();
+            foreach (KeyValuePair<string, Sensitive> x in later) Note(pid, p, x.Key, x.Value, now);
+            return true;
         }
 
         public void Read(int pid, string path, Sensitive s, DateTime now)
@@ -112,12 +158,17 @@ namespace Straznik
             // The name "chrome.exe" is not enough: the program must be signed or live where only an administrator can write.
             if (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) && (p.Signed || p.SafePlace)) return;
             if (s.Kind == Kind.Browser && Family(p, s)) return;
-            if (s.Kind == Kind.Document && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
-            if (s.Kind == Kind.Archive && p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
+            if (s.Kind == Kind.Document && (Profiles.Sends(p) || p.Signed && FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
+            if (s.Kind == Kind.Archive && (Profiles.Sends(p) || p.Signed && FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
             if (s.Kind == Kind.Decoy && p.Microsoft && !p.Script && !p.Tool) return;    // Defender and search look at every file
             if (Ignored(pid, p)) return;
 
             Case c = CaseOf(pid, p, now);
+            if (p.Pending && (s.Owners.Contains(p.File, StringComparer.OrdinalIgnoreCase) || (s.Kind == Kind.Document || s.Kind == Kind.Archive) && (Profiles.Named(p.File) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))))
+            {
+                if (c.Later.Count < 5000) c.Later.Add(new KeyValuePair<string, Sensitive>(path, s));
+                return;
+            }
             if (s.Kind == Kind.Document)
             {
                 if (!c.Docs.ContainsKey(path)) c.DocBytes += Math.Max(0, sizeOf(path));
@@ -190,7 +241,7 @@ namespace Straznik
         {
             ProgramFacts p = facts(pid);
             if (p == null || (p.Windows && !p.Script)) return;
-            if (p.Signed && (FileRules.Sync.Contains(p.File, StringComparer.OrdinalIgnoreCase) || FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase))) return;
+            if (p.Signed && FileRules.Browsers.Contains(p.File, StringComparer.OrdinalIgnoreCase)) return;
             if (Ignored(pid, p)) return;
             Case c = CaseOf(pid, p, now);
             c.Changed[path] = now; c.Dirty = true;
@@ -243,10 +294,11 @@ namespace Straznik
             foreach (KeyValuePair<int, Case> kv in cases.ToArray())
             {
                 if (now - kv.Value.Last > CaseLife) { cases.Remove(kv.Key); continue; }
-                if (kv.Value.Dirty) Evaluate(kv.Key, kv.Value, now);
+                if (kv.Value.Dirty || kv.Value.P.Pending || kv.Value.Later.Count > 0) Evaluate(kv.Key, kv.Value, now);
                 if (kv.Value.Secrets.Count > 0 || kv.Value.Many) any = true;
             }
             anySecrets = any;
+            if (papers.Count > 0) foreach (string k in papers.Where(x => now - x.Value.Last > CaseLife).Select(x => x.Key).ToArray()) papers.Remove(k);
             if (early.Count > 0) foreach (int k in early.Where(x => now - x.Value.Values.Max() > CaseLife).Select(x => x.Key).ToArray()) early.Remove(k);
             if (taints.Count > 0) foreach (string k in taints.Where(x => now - x.Value.At > CaseLife).Select(x => x.Key).ToArray()) taints.Remove(k);
         }
@@ -268,6 +320,7 @@ namespace Straznik
         private void Evaluate(int pid, Case c, DateTime now)
         {
             c.LastEval = now; c.Dirty = false;
+            if ((c.P.Pending || c.Later.Count > 0) && !Settle(pid, c, now)) return;
             CheckDamage(c);
             List<Reason> r = new List<Reason>();
             bool sending = c.Sent >= 1024, broken = c.Broken.Count >= MinBroken;
@@ -299,7 +352,9 @@ namespace Straznik
             if (c.Browser != null && (c.Many || c.Secrets.Count > 0)) r.Add(new Reason(L.F("Started {0} without a window, which is a way to send data unnoticed.", c.Browser), 20));
             if (r.Count == 0) return;
 
-            if (!c.P.Signed) r.Add(new Reason(L.T("The program has no valid digital signature, so its author is unknown."), 20));
+            bool signed = c.P.Signed || c.P.Pending;       // the milder rating until the signature is known; damaged documents are enough on their own
+            if (c.P.Pending) r.Add(new Reason(L.T("Its digital signature is still being checked."), -10));
+            else if (!c.P.Signed) r.Add(new Reason(L.T("The program has no valid digital signature, so its author is unknown."), 20));
             else if (!c.P.Script && !c.P.Tool) r.Add(new Reason(L.F("The program is digitally signed ({0}).", c.P.Signature), -10));
             else if (c.Secrets.Count > 0 || broken || sending)
                 r.Add(new Reason(c.P.Script ? L.T("It is a script interpreter, so its signature says nothing about the script it is running.") : L.T("It is a Windows copying tool, so it does what another program told it to do."), 20));
@@ -308,10 +363,10 @@ namespace Straznik
             int score = r.Sum(x => x.Points);
             Risk risk = score >= BlockAt ? Risk.Block : score >= WarnAt ? Risk.Warning : Risk.None;
             // Reading documents alone is not enough to freeze a signed program: uploading them is often its job.
-            if (risk == Risk.Block && c.Secrets.Keys.All(k => k == Kind.Archive) && !broken && c.P.Signed && !c.P.RiskyPlace) risk = Risk.Warning;
+            if (risk == Risk.Block && c.Secrets.Keys.All(k => k == Kind.Archive) && !broken && signed && !c.P.RiskyPlace) risk = Risk.Warning;
             // Reading, packing and converting documents is what most programs are for. As long as nothing was sent, damaged or stolen it is not worth an alarm,
             // except for a program from a suspicious folder or one of an unknown author that changes many files at once. Then it is a warning, not more.
-            if (c.Secrets.Count == 0 && !broken && !sending && c.Browser == null && risk != Risk.None) risk = c.P.RiskyPlace || c.MassChange && !c.P.Signed ? Risk.Warning : Risk.None;
+            if (c.Secrets.Count == 0 && !broken && !sending && c.Browser == null && risk != Risk.None) risk = c.P.RiskyPlace || c.MassChange && !signed ? Risk.Warning : Risk.None;
             if (risk <= c.Told) return;
             c.Told = risk;
             DateTime w;
@@ -360,6 +415,7 @@ namespace Straznik
                     f = Directory.Exists(dir) ? Directory.GetFiles(dir, Path.GetFileName(path) + ".*").FirstOrDefault() : null;
                     if (f == null) return false;
                 }
+                if (FileRules.InCloud(f)) return false;
                 byte[] b = new byte[65536]; int n = 0, r;
                 using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                     while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
@@ -405,7 +461,7 @@ namespace Straznik
 
         private enum What { Read, Send, Change, Wrote, Copy, Browser, Start }
         private struct Item { public What W; public int Pid, N; public string Text; public Sensitive S; }
-        private sealed class Open { public string Path; public Sensitive S; public bool Out, Copy; public int Maker; public long At; public HashSet<int> Readers, Writers; }
+        private sealed class Open { public string Path; public Sensitive S; public bool Out, Copy; public int By, Maker; public long At; public HashSet<int> Readers, Writers; }
 
         // Names of files worth following. A filter instead of a list: nothing can be pushed out of it, and a false match only costs one more check.
         private sealed class Filter
@@ -427,7 +483,7 @@ namespace Straznik
                 return ((now[i] | before[i]) & (1 << (h & 31))) != 0;
             }
         }
-        private sealed class Proc { public int Parent; public string Path; }
+        private sealed class Proc { public int Parent; public string Path; public long At; }
 
         private readonly string name;
         private EtwSession etw;
@@ -479,7 +535,7 @@ namespace Straznik
         {
             Proc q; string path = Sys.PathOf(pid);
             if (string.IsNullOrEmpty(path)) path = procs.TryGetValue(pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : null;
-            return path == null ? null : Facts.OfFile(path, 3000);
+            return path == null ? null : Facts.Soon(path);
         }
 
         private int ParentOf(int pid)
@@ -632,6 +688,7 @@ namespace Straznik
                 Proc p = new Proc(); int child;
                 if (id != 1 || !ParseStart(version, d, len, out child, out p.Parent, out p.Path)) return;
                 p.Path = DosPath(p.Path);
+                p.At = Events;
                 if (procs.Count > 50000) procs.Clear();
                 procs[child] = p; hotPids.Remove(child); docPids.Remove(child);
                 int old; hidden.TryRemove(child, out old); olderParents.TryRemove(child, out old);
@@ -651,8 +708,9 @@ namespace Straznik
             long obj; string path; Open f;
             if (id == 12)
             {
-                if (!ParseCreate(version, d, len, out obj, out path)) return;
-                open.Remove(obj); openBefore.Remove(obj);
+                bool named = ParseCreate(version, d, len, out obj, out path);
+                open.Remove(obj); openBefore.Remove(obj);       // also when the new file has no name in the event: the address no longer belongs to the old one
+                if (!named) return;
                 if (pid == self || pid <= 4) return;
                 Sensitive s = FileRules.Classify(path);
                 if (s != null && s.Kind != Kind.Document && !hotPids.ContainsKey(pid) && !Owner(pid, s)) { if (hotPids.Count > 2000) hotPids.Clear(); hotPids[pid] = true; Recall(pid, true); }
@@ -663,7 +721,7 @@ namespace Straznik
                 int how = (*(int*)(d + (version == 0 ? 24 : 20)) >> 24) & 0xFF;
                 if (isOut && how != 1) Tainted(pid, path);
                 if (s == null && !isOut && !copy && how == 1) return;
-                f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy; f.At = Events; if (how != 1) f.Maker = pid;
+                f = new Open(); f.Path = path; f.S = s; f.Out = isOut; f.Copy = copy; f.At = Events; f.By = pid; if (how != 1) f.Maker = pid;
                 if (open.Count > 50000) { openBefore = open; open = new Dictionary<long, Open>(); }
                 open[obj] = f;
                 return;
@@ -672,6 +730,8 @@ namespace Straznik
             if (id == 15 || id == 16)
             {
                 if (!ParseRead(version, d, len, out obj) || (f = Find(obj)) == null) return;
+                Proc q;
+                if (f.By != pid && procs.TryGetValue(pid, out q)) pid = Reader(pid, f.By, f.At, q.At, q.Parent);
                 if (id == 15)
                 {
                     if (!First(ref f.Readers, pid)) return;
@@ -697,6 +757,10 @@ namespace Straznik
             }
         }
 
+        // Who read an open file. A process that started after the file was opened, and not from the program that opened it, cannot have got it from there in an ordinary way:
+        // either the address of a closed file was used again, or the opener handed the file over. In both cases the one that opened it answers for it.
+        public static int Reader(int pid, int opener, long opened, long started, int parent) { return pid != opener && started > opened && parent != opener ? opener : pid; }
+
         private Open Find(long obj) { Open f; return open.TryGetValue(obj, out f) || openBefore.TryGetValue(obj, out f) ? f : null; }
         private static bool First(ref HashSet<int> seen, int pid) { if (seen == null) seen = new HashSet<int>(); return seen.Add(pid); }
 
@@ -719,7 +783,7 @@ namespace Straznik
         private static bool MayPack(int pid)
         {
             string p = Sys.PathOf(pid) ?? "", f = Path.GetFileName(p);
-            return !FileRules.Browsers.Contains(f, StringComparer.OrdinalIgnoreCase) && !FileRules.Sync.Contains(f, StringComparer.OrdinalIgnoreCase)
+            return !FileRules.Browsers.Contains(f, StringComparer.OrdinalIgnoreCase) && !Profiles.Named(f)
                 && (!p.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase) || Facts.Runs(f));
         }
 

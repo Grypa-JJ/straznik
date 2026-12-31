@@ -25,9 +25,10 @@ namespace Straznik
     // Which files are sensitive and which programs are allowed to read them.
     public static class FileRules
     {
+        // Kept only in the cloud: opening it would download it again.
+        public static bool InCloud(string path) { return ((int)File.GetAttributes(path) & 0x441000) != 0; }      // recall on data access, recall on open, offline
+
         public static readonly string[] Browsers = { "chrome.exe", "msedge.exe", "msedgewebview2.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe" };
-        // Programs that read and send many documents by design (as long as their signature is valid).
-        public static readonly string[] Sync = { "onedrive.exe", "googledrivefs.exe", "dropbox.exe", "icloudservices.exe", "iclouddrive.exe", "nextcloud.exe", "megasync.exe" };
         private static readonly string[] KeyTools = { "ssh.exe", "ssh-agent.exe", "ssh-add.exe", "ssh-keygen.exe", "scp.exe", "sftp.exe", "git.exe", "gh.exe", "putty.exe", "pageant.exe",
             "plink.exe", "puttygen.exe", "winscp.exe", "filezilla.exe", "keepass.exe", "keepassxc.exe", "aws.exe", "docker.exe", "docker desktop.exe", "com.docker.backend.exe", "gpg.exe", "gpg-agent.exe" };
         private static readonly string[] BrowserDirs = { "\\google\\chrome\\", "\\microsoft\\edge\\", "\\bravesoftware\\", "\\opera software\\", "\\vivaldi\\", "\\chromium\\" };
@@ -98,6 +99,7 @@ namespace Straznik
             try
             {
                 string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (FileRules.InCloud(path)) return new List<string>();
                 using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
                     if (ext == ".docx" || ext == ".xlsx" || ext == ".pptx" || ext == ".odt" || ext == ".ods")
@@ -176,6 +178,39 @@ namespace Straznik
         public DateTime CheckedAt;
         public string Path, File, Signature;
         public bool Signed, SafePlace, RiskyPlace, Script, Tool, Windows, Microsoft;
+        public bool Pending;                // carries a signature that is still being checked: neither signed nor unsigned yet
+    }
+
+    // Known programs whose job is to read and send documents. The list is in rules/profiles.txt.
+    public static class Profiles
+    {
+        private static readonly List<string[]> list = Load();
+
+        private static List<string[]> Load()
+        {
+            using (Stream s = typeof(Profiles).Assembly.GetManifestResourceStream("profiles.txt"))
+            using (StreamReader r = new StreamReader(s, System.Text.Encoding.UTF8)) return Parse(r.ReadToEnd());
+        }
+
+        public static List<string[]> Parse(string text)
+        {
+            return text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#').Select(l => l.Split('|').Select(x => x.Trim()).ToArray()).Where(l => l.Length == 4 && l.All(x => x.Length > 0)).ToList();
+        }
+
+        public static List<string[]> All { get { return list; } }
+
+        // By name only: decides what is worth following, never what is allowed.
+        public static bool Named(string file) { return list.Any(l => l[0].Equals(file, StringComparison.OrdinalIgnoreCase)); }
+
+        // Reads and sends documents by design. The name alone proves nothing, so the signature must be from the right company.
+        public static bool Sends(ProgramFacts p) { return Sends(p, list); }
+
+        public static bool Sends(ProgramFacts p, List<string[]> l)
+        {
+            if (!p.Signed || p.Signature == null) return false;
+            string by = p.Signature.StartsWith("valid: ", StringComparison.Ordinal) ? p.Signature.Substring(7) : "";
+            return l.Any(x => x[0].Equals(p.File, StringComparison.OrdinalIgnoreCase) && (x[1].StartsWith("package ", StringComparison.Ordinal) ? by == "app package" && p.Path.IndexOf("\\WindowsApps\\" + x[1].Substring(8) + "_", StringComparison.OrdinalIgnoreCase) >= 0 : x[1] == by));
+        }
     }
 
     public sealed class Reason

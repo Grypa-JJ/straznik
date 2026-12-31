@@ -298,7 +298,14 @@ namespace Straznik
             ProgramFacts ex = Prog("explorer.exe", true, false); ex.Windows = true;
             Check("rating: Windows components are left alone", Top(Play(ex, false, null, delegate(GuardEngine e) { Touch(e, ChromeLogins, 0); ManyDocs(e); })) == Risk.None);
 
-            Check("rating: OneDrive uploading documents is normal", Top(Play(Prog("OneDrive.exe", true, false), false, null, ManyDocs)) == Risk.None);
+            ProgramFacts drive = Prog("OneDrive.exe", true, false), copycat = Prog("OneDrive.exe", true, false); drive.Signature = "valid: Microsoft Corporation"; copycat.Signature = "valid: Other Ltd";
+            Check("rating: OneDrive uploading documents is normal", Top(Play(drive, false, null, ManyDocs)) == Risk.None);
+            Check("rating: a program of another company named OneDrive.exe is reported", Top(Play(copycat, false, new List<string> { "national IDs: 2" }, ManyDocs)) == Risk.Warning);
+            Check("rating: OneDrive reading browser passwords is reported all the same", Top(Play(drive, false, null, delegate(GuardEngine e) { Touch(e, ChromeLogins, 0); Send(e, 9000, 1); })) != Risk.None);
+            Check("rating: OneDrive destroying documents is reported all the same", Top(Play(drive, false, null, delegate(GuardEngine e) { e.IsBroken = delegate { return true; }; for (int i = 0; i < 60; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.1)); e.Tick(T0.AddSeconds(9)); })) == Risk.Block);
+            List<string[]> pack = Profiles.Parse("# note\n\na.exe | package Some.App | x | y\nbroken | line\nb.exe |  | x | y"); ProgramFacts st = Prog("a.exe", true, false); st.Signature = "valid: app package"; st.Path = @"C:\Program Files\WindowsApps\Some.App_1.0_x64__q\a.exe";
+            bool store = pack.Count == 1 && Profiles.Sends(st, pack); st.Path = @"C:\Program Files\WindowsApps\Some.Apple_1.0_x64__q\a.exe"; Check("profiles: a Store app is recognised by its package", store && !Profiles.Sends(st, pack));
+            Check("profiles: every entry of the real list can be read", Profiles.All.Count >= 4 && Profiles.All.All(x => x[0].EndsWith(".exe") && x[2].Length > 0));
             Check("rating: a fake OneDrive.exe uploading documents is reported", Top(Play(Prog("OneDrive.exe", false, false), false, null, ManyDocs)) == Risk.Warning);
             List<string> pesel = new List<string> { "national IDs: 2" };
             Check("rating: a program from Downloads sending a file with ID numbers is blocked",
@@ -794,6 +801,8 @@ namespace Straznik
             Check("sharing: file names become types with counts", !h.Contains("divorce") && !h.Contains("salaries") && !h.Contains("beach") && !h.Contains("noextension") && h.Contains("***.docx") && h.Contains("***.jpg") && h.Contains("PESEL") && !h.Contains(@"D:\Work"));
             Check("sharing: the program, the address and the amount stay", h.Contains("x.exe") && h.Contains("example.com") && h.Contains("87 KB"));
             Reports.Mask m = new Reports.Mask(true, new string[] { @"D:\Users\Public\a.txt" });
+            string about; using (MainForm f = new MainForm("--shot")) about = f.ProblemText();
+            Check("problem report: tells the version and the state, and no names", about.StartsWith("Straznik 0.") && about.Contains("Protection: off") && about.IndexOf(Environment.UserName, StringComparison.OrdinalIgnoreCase) < 0 && about.IndexOf("C:\\", StringComparison.Ordinal) < 0);
             Check("sharing: the name of the computer and of the current user are hidden, Public is not a person", !m.Text("on " + Environment.MachineName + " by " + Environment.UserName).Contains(Environment.MachineName) && m.Text(@"D:\Users\Public\a.txt").Contains("Public"));
         }
 
@@ -831,6 +840,43 @@ namespace Straznik
             Check("quiet: the updater that came with a browser may read its data", Facts.Family(made(@"C:\V\App\update_notifier.exe", "Vivaldi AS"), own, disk) && Facts.Family(made(@"C:\V\App\8.1\helper.exe", "Vivaldi AS"), own, disk));
             Check("quiet: another author in the same folder, no signature or a copied Microsoft tool does not pass", !Facts.Family(made(@"C:\V\App\x.exe", "Other Ltd"), own, disk) && !Facts.Family(made(@"C:\V\App\x.exe", null), own, disk)
                 && !Facts.Family(made(@"C:\E\renamed-powershell.exe", "Microsoft Corporation"), own, disk) && !Facts.Family(made(@"C:\Else\update_notifier.exe", "Vivaldi AS"), own, disk));
+            Func<ProgramFacts, Risk> restarts = delegate(ProgramFacts p)
+            {
+                return Top(Play(p, false, null, delegate(GuardEngine e)
+                {
+                    for (int run = 0; run < 4; run++)       // a new process for every 30 documents
+                    {
+                        for (int i = 0; i < 30; i++) e.Read(20 + run, Home + @"Documents\r" + run + "_" + i + ".pdf", FileRules.Classify(Home + @"Documents\a.pdf"), T0.AddSeconds(run * 5 + i * 0.1));
+                        e.Send(20 + run, 3000000, "203.0.113.5", T0.AddSeconds(run * 5 + 4)); e.Tick(T0.AddSeconds(run * 5 + 4.5)); e.Started(20 + run);
+                    }
+                }));
+            };
+            Check("restarts: starting an unknown program again does not reset the count", restarts(risky) == Risk.Block && restarts(plain) >= Risk.Warning);
+            Check("restarts: a signed program is still counted process by process", restarts(signed) == Risk.None);
+            // A signature that takes long to check: the program is "pending" at first.
+            Func<string, bool, Action<GuardEngine>, Action<GuardEngine>, Risk[]> slow = delegate(string file, bool good, Action<GuardEngine> before, Action<GuardEngine> after)
+            {
+                ProgramFacts now = Prog(file, false, false), known = Prog(file, good, false); now.Pending = true; now.Signature = "unknown";
+                List<Incident> l = new List<Incident>(); Risk[] top = new Risk[2];
+                GuardEngine e = new GuardEngine(delegate { return now; }, delegate { return false; }, delegate { return 100000; }, delegate { return new List<string>(); }, l.Add);
+                before(e); e.Tick(T0.AddSeconds(20)); top[0] = Top(l);
+                now = known; e.Tick(T0.AddSeconds(21)); if (after != null) after(e); e.Tick(T0.AddSeconds(40)); top[1] = Top(l);
+                return top;
+            };
+            Action<GuardEngine> session = delegate(GuardEngine e) { Touch(e, Home + @"AppData\Roaming\discord\Local Storage\leveldb\000003.log", 0); Send(e, 300000, 1); };
+            Risk[] mine = slow("Discord.exe", true, session, session), fake = slow("Discord.exe", false, session, null);
+            Check("slow signature: a big app reading its own session is not reported", mine[0] == Risk.None && mine[1] == Risk.None);
+            Check("slow signature: a fake one is reported as soon as the signature is known", fake[0] == Risk.None && fake[1] != Risk.None);
+            Risk[] thief = slow("x.exe", false, delegate(GuardEngine e) { Touch(e, ChromeLogins, 0); Send(e, 300000, 1); }, null), honest = slow("x.exe", true, delegate(GuardEngine e) { ManyDocs(e); }, null);
+            Check("slow signature: a thief gets a warning at once and is blocked when the signature turns out bad", thief[0] == Risk.Warning && thief[1] == Risk.Block);
+            Check("slow signature: a signed backup is never blocked", honest[0] != Risk.Block && honest[1] != Risk.Block);
+            Risk[] ransom = slow("x.exe", false, delegate(GuardEngine e) { e.IsBroken = delegate { return true; }; for (int i = 0; i < 60; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.1)); }, null);
+            Check("slow signature: encrypting documents is blocked without waiting", ransom[0] == Risk.Block);
+            Check("slow signature: waiting has an end, a file that cannot be opened gets less time", Facts.Waiting(1, 14000) && !Facts.Waiting(1, 15000) && Facts.Waiting(0, 2000) && !Facts.Waiting(0, 3000) && !Facts.Waiting(-1, 0));
+            byte[] head = new byte[1024]; head[0] = (byte)'M'; head[1] = (byte)'Z'; head[0x3C] = 0x80; head[0x80] = (byte)'P'; head[0x81] = (byte)'E'; head[0x98] = 0x0B; head[0x99] = 2;
+            bool none = Sys.CarriesSignature(head, 1024); head[0x98 + 112 + 32] = 1; head[0x98 + 112 + 36] = 1;
+            Check("slow signature: a file that carries one is told apart quickly", !none && Sys.CarriesSignature(head, 1024) && !Sys.CarriesSignature(head, 100) && !Sys.CarriesSignature(new byte[1024], 1024));
+            Check("events: a new program does not answer for a file closed before it started", GuardSession.Reader(20, 10, 100, 200, 5) == 10 && GuardSession.Reader(20, 10, 100, 200, 10) == 20 && GuardSession.Reader(20, 10, 200, 100, 5) == 20);
             int asked = 0;
             List<Incident> a = Play(plain, false, null, delegate(GuardEngine e) { e.IsBroken = delegate { asked++; return true; }; for (int i = 0; i < 4; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.01)); });
             Check("ransomware: caught at the fourth file, without waiting for the next look", Top(a) == Risk.Block && a[0].Broken >= 3 && a[0].Changed.Count == 4);

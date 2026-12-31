@@ -11,6 +11,7 @@ $src = Get-ChildItem (Join-Path $here 'src') -Filter *.cs | ForEach-Object { $_.
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
     /r:System.Management.dll /r:System.IO.Compression.dll /r:Microsoft.CSharp.dll `
     "/resource:$(Join-Path $here 'lang\pl.txt'),pl.txt" `
+    "/resource:$(Join-Path $here 'rules\profiles.txt'),profiles.txt" `
     $src
 if ($LASTEXITCODE -ne 0) { throw "Build failed (code $LASTEXITCODE). If Straznik is running, close it first." }
 Write-Output "Done: $Out"
