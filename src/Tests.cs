@@ -968,11 +968,11 @@ namespace Straznik
             try
             {
                 Stopwatch quick = Stopwatch.StartNew(); ProgramFacts bare = Facts.Soon(tmp); long took = quick.ElapsedMilliseconds;
-                File.SetLastWriteTimeUtc(tmp, new DateTime(2020, 1, 1)); ProgramFacts held;
-                using (Alone(tmp)) held = Facts.Soon(tmp);
+                WhenFree(delegate { File.SetLastWriteTimeUtc(tmp, new DateTime(2020, 1, 1)); return true; }); ProgramFacts held;
+                using (WhenFree(delegate { return new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.None); })) held = Facts.Soon(tmp);
                 Check("slow signature: a file without one is rated at once, also when it does not let itself be read", !bare.Signed && !bare.Pending && took < 300 && !held.Signed && !held.Pending);
             }
-            finally { File.Delete(tmp); }
+            finally { WhenFree(delegate { File.Delete(tmp); return true; }); }
             Check("slow signature: a Windows tool is recognised at the first look", Facts.Soon(Path.Combine(Environment.SystemDirectory, "esentutl.exe")).Tool);
             byte[] head = new byte[1024]; head[0] = (byte)'M'; head[1] = (byte)'Z'; head[0x3C] = 0x80; head[0x80] = (byte)'P'; head[0x81] = (byte)'E'; head[0x98] = 0x0B; head[0x99] = 2;
             bool none = Sys.CarriesSignature(head, 1024); head[0x98 + 112 + 32] = 1; head[0x98 + 112 + 36] = 1;
@@ -983,10 +983,10 @@ namespace Straznik
             Check("ransomware: caught at the fourth file, without waiting for the next look", Top(a) == Risk.Block && a[0].Broken >= 3 && a[0].Changed.Count == 4);
         }
 
-        // Opens a file so that nobody else can. The previous check of its signature, or the antivirus, may still be reading it.
-        private static FileStream Alone(string f)
+        // The previous check of the signature, or the antivirus, may still be reading the file.
+        private static T WhenFree<T>(Func<T> f)
         {
-            for (int i = 0; ; i++) try { return new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None); } catch (IOException) { if (i == 100) throw; Thread.Sleep(50); }
+            for (int i = 0; ; i++) try { return f(); } catch (IOException) { if (i == 100) throw; Thread.Sleep(50); }
         }
 
         private static void Freezing(string dir)
