@@ -179,11 +179,12 @@ namespace Straznik
     {
         private static string FileName { get { return Path.Combine(Store.Dir, "events.tsv"); } }
 
-        public static void Add(Incident i, string status)
+        public static void Add(Incident i, string status) { Add(i, status, Plain.What(i)); }
+
+        public static void Add(Incident i, string status, string main)
         {
             Directory.CreateDirectory(Store.Dir);
-            string main = Plain.What(i);
-            File.AppendAllText(FileName, string.Join("\t", new string[] { i.When.ToString("yyyy-MM-dd HH:mm:ss"), i.Program.Path, ((int)i.Risk).ToString(), i.Score.ToString(), main.Replace('\t', ' '), status, i.ReportPath ?? "" }) + "\r\n", new UTF8Encoding(false));
+            File.AppendAllText(FileName, string.Join("\t", new string[] { i.When.ToString("yyyy-MM-dd HH:mm:ss"), i.Program.Path.Length == 0 ? i.Program.File : i.Program.Path, ((int)i.Risk).ToString(), i.Score.ToString(), main.Replace('\t', ' '), status, i.ReportPath ?? "" }) + "\r\n", new UTF8Encoding(false));
         }
 
         private static List<string[]> Read(string file, int columns)
@@ -200,7 +201,7 @@ namespace Straznik
             int risk; DateTime when = At(h[0]);
             if (when == DateTime.MinValue || !int.TryParse(h[2], out risk) || h[1].IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
             Incident i = new Incident();
-            i.When = when; i.Program = new ProgramFacts(); i.Program.Path = h[1]; i.Program.File = Path.GetFileName(h[1]); i.Risk = risk >= 2 ? Risk.Block : Risk.Warning; i.ReportPath = h[6];
+            i.When = when; i.Program = new ProgramFacts(); i.Program.Path = Path.IsPathRooted(h[1]) ? h[1] : ""; i.Program.File = Path.GetFileName(h[1]); i.Risk = risk >= 2 ? Risk.Block : Risk.Warning; i.ReportPath = h[6];
             return i;
         }
 

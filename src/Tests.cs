@@ -36,6 +36,7 @@ namespace Straznik
             if (a.Length < 4) return 3;
             string file = a[1], beat = a[2], mode = a[3];
             int seconds; if (!int.TryParse(file, out seconds)) seconds = 240;
+            if (mode == "clip") return LureRun.Copy(file, beat);
             if (mode == "eye") return Spy.Watch(beat, seconds);
             if (mode.StartsWith("ear", StringComparison.Ordinal)) return Spy.Listen(beat, seconds, int.Parse(mode.Substring(3)));     // ear-1: the microphone Windows prefers
             if (mode == "dll") return LoadLibraryW(Path.GetFileName(file)) == IntPtr.Zero && LoadLibraryW(file) != IntPtr.Zero ? 7 : 8;     // 7: not found by name, although it is there and works
@@ -130,7 +131,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); TwoSources(); Accident(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); TwoSources(); LureTest.Judge(t); Accident(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally
             {
@@ -529,6 +530,18 @@ namespace Straznik
                 Check("question: a double click does not answer the next one", said.Count == 1 && said[0] == "two.exe True" && one.Visible && !two.Visible);
                 Thread.Sleep(750); one.Close();
                 Check("question: closing it later means no", said.Count == 2 && said[1] == "one.exe False");
+
+                ProgramFacts note = History.Parse(new string[] { "2026-12-31 10:00:00", "chrome.exe", "2", "100", "x", "allowed by you", "" }).Program;
+                Check("lure question: its event cannot be used against the browser", note.File == "chrome.exe" && note.Path == "");
+                List<string> lure = new List<string>(); f.LureAnswered = delegate(Caught x, bool allow) { lure.Add(x.Text + " " + allow); };
+                Func<string, Form> stop = delegate(string text) { Caught x = new Caught(); x.Text = text; x.What = new Lure.Verdict(); x.Taken = true; return f.LureQuestion(x); };
+                Action<Form> give = delegate(Form q) { q.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().First(b => b.Text == L.T("Give it back, I trust it")).PerformClick(); };
+                one = stop("one");
+                Check("lure question: a page that copies again and again gets one window", stop("two") == one);
+                give(one);
+                Check("lure question: a click right after it appears does not count", lure.Count == 0 && one.Visible);
+                Thread.Sleep(750); give(one); two = stop("two"); Thread.Sleep(750); two.Close();
+                Check("lure question: only the button gives the command back, closing means no", lure.Count == 2 && lure[0] == "one True" && lure[1] == "two False" && !one.Visible && !two.Visible);
             }
         }
 
@@ -1230,6 +1243,7 @@ namespace Straznik
                 if (all || part == "defender") { any = true; AskingDefender(t, dir); }
                 if (all || part == "install") { any = true; Installing(t); }
                 if (part == "devices" || part == "devices-off") { any = true; RealDevices.Run(t, dir, part == "devices-off"); }                   // never together with the others: it needs a real camera
+                if (part == "lure") { any = true; LureRun.Run(t, dir); }                   // never together with the others: it uses the clipboard and the keyboard
                 if (!any) t.Check("unknown part: " + part, false);
             }
             catch (Exception ex) { t.Check("exception: " + ex, false); }

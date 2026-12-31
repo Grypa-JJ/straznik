@@ -38,7 +38,7 @@ namespace Straznik
         private readonly System.Windows.Forms.Timer health = new System.Windows.Forms.Timer();
         private readonly ClipGuard clip = new ClipGuard();
         private readonly Dictionary<SensorAsk, Form> questions = new Dictionary<SensorAsk, Form>();
-        private SensorWatch watch; private MicLock micLock;
+        private SensorWatch watch; private MicLock micLock; private LureGuard lure;
         private bool begun, startHidden, admin = Sys.IsAdmin();
         private DateTime tamperTold = DateTime.MinValue;
         private readonly NotifyIcon tray = new NotifyIcon();
@@ -116,6 +116,8 @@ namespace Straznik
                 if (guard != null) guard.Dispose();
                 activity.Save();
                 StopSensors();
+                foreach (Action no in lures.Values.ToArray()) no();          // a program waiting for an answer must not stay behind
+                if (lure != null) lure.Dispose();
                 tray.Dispose();
             };
         }
@@ -138,6 +140,7 @@ namespace Straznik
             if (start == "--live") { tabs.SelectedIndex = 5; StartLive(); }
             if (start != "--shot" && Release.Remind(Release.Built(), DateTime.UtcNow)) { string old = L.T("This version is more than three months old. Settings > Check for a new version opens the page with the newest one."); status.Text = old; Alert("Straznik", old); }
             if (admin && start != "--shot") SetSensors(Trust.Get("Sensors", 0));
+            if (start != "--shot") StartLure();
         }
 
         // Started by Windows at logon: stay in the notification area.
@@ -946,6 +949,64 @@ namespace Straznik
                 "Straznik", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
             if (r == DialogResult.Cancel) { e.Cancel = true; return; }
             foreach (Incident i in frozen) if (r == DialogResult.Yes) End(i); else { i.Frozen = false; Blocker.ResumeAll(i); }
+        }
+
+        // ---- commands from web pages ----
+        private void StartLure()
+        {
+            lure = new LureGuard();
+            lure.Ask = delegate(Caught c) { Ui(delegate { LureQuestion(c); }); };
+            lure.Tell = delegate(Caught c) { Ui(delegate { Alert(L.T("You are about to run a command from a web page"), L.T("It gets a program from the internet and runs it at once. Many honest programs are installed this way, but paste it only if you trust the page.")); }); };
+            lure.Start();
+        }
+
+        private readonly Dictionary<Form, Action> lures = new Dictionary<Form, Action>(); private Form taken;          // open questions, and the one about a command that does not run yet
+
+        internal Form LureQuestion(Caught c)
+        {
+            if (c.Pid == 0 && taken != null) { taken.Activate(); return taken; }           // a page that copies again and again gets one window
+            if (taken != null) { Form old = taken; lures[old](); old.Close(); }                       // it runs already, so the older question is answered
+            bool runs = c.Pid != 0, answered = false; string from = c.From == null ? L.T("a program") : Path.GetFileName(c.From);
+            Form f = new Form(); f.Text = L.T("Stop: somebody wants you to run a command on this computer"); f.Icon = Icon; f.Font = Font; f.TopMost = true; f.StartPosition = FormStartPosition.CenterScreen;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ClientSize = new Size(680, 430);
+            Label l = new Label(); l.Dock = DockStyle.Fill; l.Padding = new Padding(16, 14, 16, 4);
+            l.Text = (runs ? L.F(c.Frozen ? "{0} was started with a command copied from {1}. Straznik paused it." : "{0} was started with a command copied from {1}. Straznik could not pause it.", Path.GetFileName(c.Path), from)
+                    : L.F(c.Taken ? "The command below was copied from {0} and was about to be pasted where it runs. Straznik took it off the clipboard." : "The command below was copied from {0} and is about to be pasted where it runs.", from))
+                + (c.Site == null ? "" : " " + L.F("The page: {0}.", c.Site)) + "\r\n\r\n" + L.T("A real CAPTCHA, browser update or repair page never asks you to press Windows+R or to paste a command. This is a common way of stealing passwords.")
+                + "\r\n\r\n" + string.Join("\r\n", c.What.Why.Select(x => "\u2022 " + L.T(x)).ToArray());
+            TextBox box = new TextBox(); box.Multiline = true; box.ReadOnly = true; box.WordWrap = true; box.ScrollBars = ScrollBars.Vertical; box.Dock = DockStyle.Bottom; box.Height = 96; box.Font = new Font(FontFamily.GenericMonospace, 9);
+            box.Text = System.Text.RegularExpressions.Regex.Replace(c.Text.Length > 3000 ? c.Text.Substring(0, 3000) + "..." : c.Text, @"\s{3,}", "   "); box.TabStop = false;
+            Action<bool> say = delegate(bool allow)
+            {
+                if (answered) return; answered = true;
+                if (LureAnswered != null) LureAnswered(c, allow);
+                if (!allow) LureGuard.Deny(c); else if (lure != null) lure.Allow(c);
+                NoteLure(c, from, allow ? L.N("allowed by you") : runs ? "ended" : L.N("taken off the clipboard"));
+            };
+            Button no = Setup(new Button(), L.T(runs ? "End it" : "Keep it away"), delegate { if (TooSoon) return; say(false); f.Close(); });
+            FlowLayoutPanel bar = Bar(no, Setup(new Button(), L.T(runs ? "Let it run, I trust it" : "Give it back, I trust it"), delegate { if (TooSoon) return; say(true); f.Close(); }));
+            bar.Dock = DockStyle.Bottom;
+            f.Controls.Add(l); f.Controls.Add(box); f.Controls.Add(bar); f.ActiveControl = no;
+            f.ClientSize = new Size(680, l.GetPreferredSize(new Size(680, 0)).Height + box.Height + bar.GetPreferredSize(new Size(680, 0)).Height + 8);
+            f.FormClosing += delegate(object s, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && !answered && TooSoon) e.Cancel = true; };
+            f.FormClosed += delegate { lures.Remove(f); if (taken == f) taken = null; questionsChanged = Environment.TickCount; say(false); };           // closing the window, or Straznik, means no
+            lures[f] = delegate { say(false); }; if (!runs) taken = f;
+            questionsChanged = Environment.TickCount; f.Show();
+            return f;
+        }
+
+        internal Action<Caught, bool> LureAnswered;          // for tests
+
+        // The command itself is not kept: it could contain anything.
+        private void NoteLure(Caught c, string from, string result)
+        {
+            Incident i = new Incident(); i.When = c.When; i.Risk = Risk.Block; i.Score = 100; i.Program = new ProgramFacts(); i.Program.File = c.Path == null ? from : Path.GetFileName(c.Path);
+            i.Program.Path = "";                              // so that no button of this list trusts, ends or blocks the browser or PowerShell because of one command
+            string main = c.Site == null ? L.F("A command copied from {0} was about to run.", from) : L.F("A command copied from {0} ({1}) was about to run.", from, c.Site);
+            ListViewItem v = new ListViewItem(new string[] { i.When.ToString("HH:mm:ss"), i.Program.File, L.T("high") + " (100)", main, L.T(result) }); v.Tag = i; v.ToolTipText = c.Path ?? c.From ?? ""; v.ForeColor = Color.Firebrick;
+            events.Items.Insert(0, v);
+            if (start == "--shot") return;
+            try { History.Add(i, result, main); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
         // ---- camera and microphone ----

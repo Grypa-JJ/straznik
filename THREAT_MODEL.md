@@ -33,6 +33,10 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Restart the program after every few dozen documents | All processes of an unknown program share one count, and so do all runs of one script. Tested. **Open** for signed programs and for a script that changes its name every time. |
 | Live in a folder whose path is longer than 260 characters, where many programs cannot look | Seen, rated and frozen like any other program. Tested. |
 | Take the name of a program that may send documents, such as `OneDrive.exe` | The company in the digital signature must match too ([list](rules/profiles.txt)). Tested. |
+| Get you to run the command yourself: a fake CAPTCHA, update or repair page that copies a command and tells you to paste it (ClickFix, FileFix) | Taken off the clipboard when the Run window comes to the front, and you are asked. For a folder window, the file window of a browser and a terminal the same happens if the command also hides something. Tested with the real Run window and with Edge, Chrome and Firefox. |
+| Get the same command past the clipboard, for example from the clipboard history | A program started with a command that was on the clipboard in the last 10 minutes is paused before it does anything. Tested. |
+| Let you paste a command that looks like the instructions of an honest installer into a terminal | **Open.** You only get a notice. |
+| Let you type the command, or paste it in several harmless-looking pieces | **Open.** What it starts is watched like any other program. |
 | Hand the data to a browser window you already have open | **Open.** It looks the same as your own upload. |
 | Read fewer than 200 documents an hour | **Open.** Reports it only if a sample contains ID, card or account numbers, keys or passwords, and the program looks suspicious. |
 | Use the first week, when Straznik only observes | **Partly open.** Ransomware, decoy files and unknown programs from Downloads or a temporary folder that take secrets are frozen anyway. The rest is only reported. |

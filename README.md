@@ -35,6 +35,7 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 | **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
 | **Decoy files** | Two hidden files in Documents that no program needs. Whoever opens them is searching your files. | yes |
 | **Autostart watch** | Tells you about new startup entries, services, scheduled tasks and browser extensions. | no* |
+| **Fake CAPTCHA guard** | Some pages pretend to check that you are human, or to repair something, and tell you to press Windows+R and paste a command. Straznik takes such a command off the clipboard before you can paste it, and asks. If the command was started anyway, it is paused. | no |
 | **Clipboard watch** | Warns when a copied wallet address or Polish account number is swapped for another one by a different program. | no |
 | **Live view** | Shows which programs read computer identifiers from the registry or through WMI. | yes |
 | **Block from internet** | Cuts an app off with a Windows Firewall rule and renews the block after the app updates. One click undoes it. | yes |
@@ -140,6 +141,7 @@ The File protection tab also counts warnings, frozen programs and how often you 
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
 - **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got up to 4 KB out, and simulated ransomware destroyed 5 to 10 of 300 files before it was stopped. Keep backups.
+- **The fake CAPTCHA guard recognises commands by what they look like.** When a page tells you to paste a command into a terminal and the command looks like the instructions of an ordinary installer, you only get a notice, because honest programs are installed the same way.
 - **The camera lock depends on Windows reporting the use.** Windows does that for every program that uses the camera in the ordinary way. A program with administrator rights or its own driver can avoid it. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
 - It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed. [MEASUREMENTS.md](MEASUREMENTS.md) shows how it did with about 60 ordinary apps.
@@ -191,6 +193,8 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 ```
 
 `--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, pack documents into an archive, send them through an invisible browser, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, archive, browser, ransomware, health, system, install or defender (the last one only on GitHub Actions, because it changes Windows settings). The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
+
+`--part lure` tests the fake CAPTCHA guard with the real Run window and runs only when you name it, because it uses the keyboard and the clipboard. The command in it looks like a trick, but only writes a file.
 
 `--part devices` tests the lock on a real camera and microphone and runs only when you name it. It counts pictures and sound samples and never stores them. For about two minutes the microphone is muted, the camera turns off and on, and questions appear and are answered by themselves.
 

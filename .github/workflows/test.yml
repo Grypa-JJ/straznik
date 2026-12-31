@@ -15,12 +15,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        part: [selftest, guard, relay, archive, browser, ransomware, health, system, install, defender]
+        part: [selftest, guard, relay, archive, browser, ransomware, health, system, install, defender, lure]
         # The parts that depend most on Windows itself, on an older version and on a computer with an ARM processor.
         include:
           - { os: windows-2022, part: selftest }
           - { os: windows-2022, part: guard }
           - { os: windows-2022, part: install }
+          - { os: windows-2022, part: lure }
           - { os: windows-11-arm, part: selftest }
           - { os: windows-11-arm, part: guard }
           - { os: windows-11-arm, part: ransomware }

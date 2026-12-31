@@ -63,3 +63,17 @@ Tested on December 31, 2026 on one computer with Windows 11 26H2, with a real we
 - **Not proven:** the microphone gave only silence even without the lock, so the test shows that it was muted and unmuted, not that sound came back.
 
 The numbers change a little from run to run, because they depend on how busy the machine is.
+
+### Fake CAPTCHA pages
+
+A page that copies a harmless command made to look like a trick, opened in Edge, Chrome and Firefox on Windows Server 2025, then Windows+R, Ctrl+V and Enter:
+
+| | Result |
+|---|---|
+| Commands that ran without Straznik | 3 of 3 |
+| Commands that ran with Straznik | 0 of 3, twice |
+| Program started with the same command in another way | paused before it wrote anything |
+| Processor after such a command was copied, for at most 10 minutes | 0 to 1.6% of one core |
+| Tricks, instructions of ordinary installers and other texts told apart in the test | 75 of 75 |
+
+The texts are examples written for the test, not a sample of real attacks, so this does not say how many real ones are missed.

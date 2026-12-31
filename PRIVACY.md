@@ -8,7 +8,7 @@
 - How scripts, browsers and AI agents were started, to tell which script or agent it is. The command line itself is not saved.
 - When a program looks suspicious, Straznik reads up to 20 of the documents that program opened, to check whether they contain ID, card or account numbers, keys or passwords. It keeps the kind and the count, for example "card numbers: 2", never the numbers themselves.
 - The first part of documents that were just changed, to notice encryption.
-- The text you copy, to notice an address or account number that another program replaces. It is not saved.
+- The text you copy, to notice an address or account number that another program replaces, and a command that a web page wants you to run. For a command also the address of the page, which the browser puts on the clipboard next to the text. The text is not saved. When Straznik stops a command, the list of events keeps the name of the program and of the website.
 
 ## What it keeps on your computer
 
@@ -17,7 +17,7 @@ In the folder `data` next to the program:
 | What | How long |
 |---|---|
 | What each app did: kinds of files it read, addresses, amounts. For browsers the addresses are left out. | 90 days |
-| Warnings and reports, with names of files and programs | until you delete them |
+| Warnings and reports, with names of files and programs, and of websites that wanted you to run a command | until you delete them |
 | Your decisions, hours of protection and settings of the window | until you uninstall |
 | Lists of your apps, programs that start with Windows, things taken away from a program | until you uninstall |
 

@@ -59,6 +59,13 @@ namespace Straznik
                 if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
                 Form r = f.WelcomeWindow(); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
             }
+            if (mode == "--shot" && Opt(args, "--tab") == "lure")
+            {
+                if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
+                Caught c = new Caught(); c.Text = LureTest.Spell("{P} -w {H} -c \"{R} {U} | {X}\"                                        # I am not a {O} - Verification ID: 4412"); c.What = Lure.Judge(c.Text);
+                c.From = @"C:\x\chrome.exe"; c.Site = "example.invalid"; c.Taken = true;
+                Form r = f.LureQuestion(c); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
+            }
             if (mode == "--shot") { if (Opt(args, "--lang") != null) { L.Load(Opt(args, "--lang")); f.Dispose(); f = new MainForm(mode); } Shot(f, Opt(args, "--out"), Opt(args, "--tab")); }
             Application.Run(f);
             return 0;
