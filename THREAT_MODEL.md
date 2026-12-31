@@ -52,4 +52,4 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Stop the Windows event session (needs administrator rights) | Noticed within seconds and restarted. Tested. |
 | Flood Windows with events | You get a warning that events are being lost. What was lost is not checked. |
 
-Found another way? Please open an issue. If it can be used to harm people, do not include the details, just ask for a private contact.
+Found another way? Please open an issue. If it can be used to harm people, [report it privately](SECURITY.md) instead.

@@ -1,6 +1,8 @@
 # Reporting a security hole
 
-If the hole can be used to harm people who run Straznik, please do not describe it in public. Open an issue that says only "security, please contact me", without details, and we will arrange a private way to talk.
+If the hole can be used to harm people who run Straznik, please do not describe it in public. [Report it privately](https://github.com/Grypa-JJ/straznik/security/advisories/new) instead: only the maintainer and the people you add will see it. You need a GitHub account.
+
+Useful in a report: the version, what an attacker needs to have already (for example a program running without administrator rights), and the steps. Use made-up files, not real data.
 
 Tricks that are already listed as **Open** in [THREAT_MODEL.md](THREAT_MODEL.md) are known and can be discussed in public.
 
