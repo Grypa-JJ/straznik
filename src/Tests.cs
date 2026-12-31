@@ -1191,8 +1191,9 @@ namespace Straznik
             v = Defender.Scan(bad, false, 60000);
             t.Check("defender: the test file is recognised and stays where it is", v.Answer == Defender.Answer.Found && v.Threat.Contains("EICAR") && File.Exists(bad));
             t.Info("defender: name of the test file: " + v.Threat);
-            Defender.Scan(bad, true, 60000);
-            t.Check("defender: asked to remove it, the antivirus removes it", Wait(delegate { return !File.Exists(bad); }, 10000));
+            int tries; string said; bool gone = Defender.Remove(bad, 60000, out tries, out said);
+            t.Info("defender: asked " + tries + " time(s) to remove the file, last answer: " + said);
+            t.Check("defender: asked to remove it, the antivirus removes it", gone);
             foreach (string s in Defender.Settings)
             {
                 object was; if (!d.TryGetValue(s, out was)) { t.Info("defender: this Windows has no " + s); continue; }

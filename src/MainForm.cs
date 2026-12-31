@@ -335,7 +335,7 @@ namespace Straznik
                 Alert(L.F("High risk: {0}", i.Program.File), i.Antivirus);
                 if (MessageBox.Show(this, i.Antivirus + "\n\n" + L.F("End {0} and let Microsoft Defender remove the file?\n\n{1}\n\nYou can restore it from quarantine in Windows Security.", i.Program.File, i.Program.Path), "Straznik", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 End(i);
-                Run(delegate { Defender.Scan(i.Program.Path, true, 120000); bool gone = !File.Exists(i.Program.Path); Ui(delegate { status.Text = L.T(gone ? "Microsoft Defender removed the file." : "The file is still there. Open Windows Security to see why."); }); }, null);
+                Run(delegate { int n; string said; bool gone = Defender.Remove(i.Program.Path, 120000, out n, out said); Ui(delegate { status.Text = L.T(gone ? "Microsoft Defender removed the file." : "The file is still there. Open Windows Security to see why."); }); }, null);
             });
         }
 

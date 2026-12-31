@@ -18,7 +18,7 @@ namespace Straznik
         public sealed class Item { public string Name, State, About, Setting; public bool? Good; public bool CanTurnOn; }
 
         public enum Answer { Unknown, Clean, Found }
-        public sealed class Verdict { public Answer Answer; public string Threat; }
+        public sealed class Verdict { public Answer Answer; public string Threat, Said; }
 
         // Everything Windows says about its antivirus: name -> value. Empty when it does not answer, for example because another antivirus replaced it.
         public static Dictionary<string, object> Read()
@@ -123,10 +123,24 @@ namespace Straznik
                     p.BeginOutputReadLine();
                     if (!p.WaitForExit(maxMs)) { try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } return v; }
                     p.WaitForExit();                    // the rest of the output
-                    lock (text) return Parse(p.ExitCode, text.ToString());
+                    lock (text) { v = Parse(p.ExitCode, text.ToString()); v.Said = "code " + p.ExitCode + ": " + Regex.Replace(text.ToString(), @"\s+", " ").Trim(); return v; }
                 }
             }
             catch (System.ComponentModel.Win32Exception) { return v; }
+        }
+
+        // Lets the antivirus remove a file and checks that it is really gone. Quarantine takes a moment, and a change in the settings of Defender,
+        // such as a folder that is no longer excluded, does not work at once, so it is asked up to three times.
+        public static bool Remove(string file, int maxMs, out int tries, out string said)
+        {
+            said = null;
+            for (tries = 1; ; tries++)
+            {
+                said = Scan(file, true, maxMs).Said ?? "no answer";
+                for (int i = 0; i < 15 && File.Exists(file); i++) System.Threading.Thread.Sleep(200);
+                if (!File.Exists(file)) return true;
+                if (tries == 3) return false;
+            }
         }
 
         // 0: nothing found, or found and removed. 2: found and still there, or the scan failed. The text tells which one it was.
