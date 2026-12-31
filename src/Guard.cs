@@ -200,7 +200,7 @@ namespace Straznik
         public int Broken;                                        // documents turned into unreadable data
         public List<string> Changed = new List<string>();
         public List<string> Actions = new List<string>();
-        public string ReportPath;
+        public string ReportPath, Antivirus;                      // Antivirus: what Microsoft Defender said about the program file
         public bool Frozen;
         public List<int> Helpers = new List<int>();                                       // processes that sent data for the program
         public Dictionary<int, string> AlsoFrozen = new Dictionary<int, string>();

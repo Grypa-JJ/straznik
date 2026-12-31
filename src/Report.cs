@@ -125,6 +125,7 @@ namespace Straznik
             Chain(b, L.T("Connection"), i.Sent == 0 ? L.T("The program had sent nothing by the time this report was saved.") : L.F("After reading the files, the program sent {0}.", GuardEngine.Size(i.Sent)) + (i.Addresses.Count > 0 ? " " + L.F("Addresses: {0}.", string.Join(", ", i.Addresses.Take(3).ToArray()) + (i.Addresses.Count > 3 ? "..." : "")) : ""), fact);
             if (i.Sent >= 1024 && read.Count > 0) Chain(b, L.T("Contents"), L.T("What it sent may contain data from these files."), guess);
             Chain(b, L.T("Rating"), L.F("{0} points: {1}", i.Score, i.Risk == Risk.Block ? L.T("High risk: this program behaves like a data stealer.") : L.T("Warning: this program behaves unusually.")), guess);
+            if (i.Antivirus != null) Chain(b, L.T("Antivirus"), i.Antivirus, fact);
             Chain(b, L.T("Reaction"), m.Text(string.Join(" ", i.Actions.ToArray())), fact);
             b.Append("</table>");
 

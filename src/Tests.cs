@@ -122,7 +122,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -633,6 +633,22 @@ namespace Straznik
             l = a.In(@"C:\AI"); Check("ai: what the programs it started did is kept apart from its own actions", l.Count == 2 && l.All(r => r.What.StartsWith("v:powershell.exe|")) && l.Single(r => r.What.EndsWith("|s:")).Count == 1000);
         }
 
+        // The antivirus built into Windows.
+        private static void Shields()
+        {
+            Check("defender: its answers are understood", Defender.Parse(0, "Scan starting...\r\nScanning C:\\a found no threats.\r\n").Answer == Defender.Answer.Clean && Defender.Parse(2, "Scan starting...\r\nCmdTool: Failed with hr = 0x80508023.").Answer == Defender.Answer.Unknown);
+            Defender.Verdict v = Defender.Parse(2, "<=====LIST OF DETECTED THREATS=====>\r\nThreat information =========\r\nThreat                  : Trojan:Win32/Test.A!x  \r\nResources               : 1 total\r\n");
+            Check("defender: the name of the malware is read", v.Answer == Defender.Answer.Found && v.Threat == "Trojan:Win32/Test.A!x");
+            Check("defender: paths that could change the command are refused", Defender.Scan("C:\\a\" -x \"b", false, 1000).Answer == Defender.Answer.Unknown && Defender.Scan("relative.exe", false, 1000).Answer == Defender.Answer.Unknown && Defender.Scan(null, false, 1000).Answer == Defender.Answer.Unknown);
+            Dictionary<string, object> d = new Dictionary<string, object> { { "AntivirusEnabled", true }, { "RealTimeProtectionEnabled", false }, { "AntivirusSignatureAge", 0u }, { "FullScanAge", 4294967295u }, { "QuickScanAge", 5u }, { "EnableControlledFolderAccess", (byte)0 }, { "PUAProtection", (byte)2 }, { "EnableNetworkProtection", (byte)0 }, { "MAPSReporting", (byte)2 } };
+            List<Defender.Item> l = Defender.Items(d, true); Func<string, Defender.Item> get = delegate(string n) { return l.Single(x => x.Name == n); };
+            Check("defender: on, off and never are told apart", get("Microsoft Defender Antivirus").Good == true && get("Real-time protection").Good == false && get("Full scan").State == "never" && get("Quick scan").Good == true && get("Quick scan").State.Contains("5"));
+            Check("defender: only what makes Windows stricter can be changed, network protection not on Windows Home", get("Controlled folder access").CanTurnOn && get("Blocking of potentially unwanted apps").CanTurnOn && !get("Network protection").CanTurnOn && Defender.Items(d, false).Single(x => x.Name == "Network protection").CanTurnOn && l.Count(x => x.Setting != null) == 3);
+            bool refused = false; try { Defender.Set("DisableRealtimeMonitoring", 1); } catch (ArgumentException) { refused = true; }
+            Check("defender: Straznik cannot be used to turn the antivirus off", refused);
+            Check("defender: another antivirus in charge is not a mistake", Defender.Items(new Dictionary<string, object>(), true).Count == 1);
+        }
+
         // Attacks on Straznik itself.
         private static void OwnSafety(string dir)
         {
@@ -851,6 +867,7 @@ namespace Straznik
                 if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
                 if (all || part == "health") { any = true; Health(t, dir, fake); }
                 if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
+                if (all || part == "defender") { any = true; AskingDefender(t, dir); }
                 if (all || part == "install") { any = true; Installing(t); }
                 if (!any) t.Check("unknown part: " + part, false);
             }
@@ -1049,6 +1066,31 @@ namespace Straznik
                     t.Info("files lost before it was stopped: " + hit + " of 300");
                 }
                 finally { Finish(exe, p); }
+        }
+
+        // Only on a throwaway machine: it writes the harmless file every antivirus reacts to and changes Windows settings.
+        private static void AskingDefender(Checks t, string dir)
+        {
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == null) { t.Info("defender: skipped, this part runs only on GitHub Actions"); return; }
+            Dictionary<string, object> d = Defender.Read();
+            foreach (Defender.Item i in Defender.Items(d, false)) t.Info("defender: " + i.Name + ": " + i.State);
+            t.Check("defender: Windows tells the state of its antivirus", d.ContainsKey("AntivirusEnabled"));
+            string bad = Path.Combine(dir, "sample.com"), good = Path.Combine(dir, "good.txt");
+            File.WriteAllText(good, "nothing special"); File.WriteAllText(bad, new string("*H+H$!ELIF-TSET-SURIVITNA-DRADNATS-RACIE$}7)CC7)^P(45XZP\\4[PA@%P!O5X".Reverse().ToArray()));
+            Stopwatch w = Stopwatch.StartNew(); Defender.Verdict v = Defender.Scan(good, false, 60000);
+            t.Info("defender: scanner " + (Defender.Exe() ?? "not found") + ", one file took " + w.ElapsedMilliseconds + " ms");
+            t.Check("defender: an ordinary file is clean", v.Answer == Defender.Answer.Clean);
+            v = Defender.Scan(bad, false, 60000);
+            t.Check("defender: the test file is recognised and stays where it is", v.Answer == Defender.Answer.Found && v.Threat.Contains("EICAR") && File.Exists(bad));
+            t.Info("defender: name of the test file: " + v.Threat);
+            Defender.Scan(bad, true, 60000);
+            t.Check("defender: asked to remove it, the antivirus removes it", Wait(delegate { return !File.Exists(bad); }, 10000));
+            foreach (string s in Defender.Settings)
+            {
+                object was; if (!d.TryGetValue(s, out was)) { t.Info("defender: this Windows has no " + s); continue; }
+                bool on = Defender.Set(s, 1), back = Defender.Set(s, Convert.ToInt32(was));
+                t.Check("defender: " + s + " can be turned on and undone", on && back);
+            }
         }
 
         // Someone with administrator rights stops the event session behind Straznik's back.

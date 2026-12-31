@@ -568,7 +568,11 @@ namespace Straznik
                     if (RemoteControl(cmd))
                         engine.Read(i.N, i.Text, new Sensitive(Kind.Remote, Path.GetFileName(i.Text)), now);
                     break;
-                case What.Start: engine.Started(i.Pid); programs.Remove(i.Pid); break;
+                case What.Start:
+                    engine.Started(i.Pid); programs.Remove(i.Pid);
+                    // Checking a signature takes a moment. Done now, it does not delay the reaction when every file counts.
+                    int started = i.Pid; ThreadPool.QueueUserWorkItem(delegate { try { FactsOf(started); } catch (Exception ex) { LastError = ex.GetType().Name + ": " + ex.Message; } });
+                    break;
             }
         }
 

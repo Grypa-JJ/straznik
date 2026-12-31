@@ -30,6 +30,7 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 | **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
 | **App card** | Shows for each app what it can do and what it did: which kinds of sensitive files it read, how much it sent and where. It also marks what is new since the last update. Every line says whether it is a fact or a guess. | partly |
 | **Permissions** | Lists which programs may use the camera, microphone, location, screen capture and more, which start with Windows, run as a service, accept connections or have administrator rights, and marks the ones worth checking. | partly |
+| **Windows protection** | Shows whether Microsoft Defender works, how old its definitions are and which protections are turned off, and turns on controlled folder access, blocking of unwanted apps and network protection. | to change something |
 | **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data, and programs that encrypt your files. Freezes high-risk programs and writes a report explaining why. | yes |
 | **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
 | **Decoy files** | Two hidden files in Documents that no program needs. Whoever opens them is searching your files. | yes |
@@ -64,6 +65,12 @@ Straznik only shows these lists. To change something, open the right page of Win
 - What apps did is recorded only while file protection is on, and kept for 90 days on your computer: kinds of files, addresses and amounts, never file names. For browsers only the amount is kept, because the addresses would be your browsing history. You can delete the record in Settings.
 
 The list of apps can be narrowed down to AI apps. For those the card also shows what the programs they started did, for example a script run by an assistant. Straznik knows AI apps by the name of their program; agents that run inside Node.js or Python are not recognised.
+
+### Working with Microsoft Defender
+
+Straznik is not an antivirus and does not replace one. When it reports a program, it asks the antivirus built into Windows about that one file and adds the answer to the report. If Defender knows the file as malware, you can let it move the file to quarantine. The check runs on your computer, under your Defender settings.
+
+The Windows protection tab can only make Windows stricter, asks before every change, and can undo what it turned on. It cannot turn the antivirus off.
 
 ### Reports
 

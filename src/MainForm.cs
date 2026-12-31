@@ -24,11 +24,11 @@ namespace Straznik
         private readonly CheckBox chkDecoys = new CheckBox();
         private readonly ComboBox cmbMode = new ComboBox();
         private readonly Label totals = new Label(), accessInfo = new Label();
-        private readonly ListView access = new ListView(), card = new ListView();
+        private readonly ListView access = new ListView(), card = new ListView(), shields = new ListView();
         private readonly TabControl about = new TabControl();
         private readonly ComboBox cmbAccess = new ComboBox(), cmbApps = new ComboBox();
         private Dictionary<string, ScanResult> ratings = new Dictionary<string, ScanResult>();
-        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button();
+        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button();
         private readonly Activity activity = new Activity();
         private List<Access> rights = new List<Access>();
         private List<string> cutOff = new List<string>();
@@ -78,6 +78,7 @@ namespace Straznik
             tabs.TabPages.Add(AppsPage());
             tabs.TabPages.Add(GuardPage());
             tabs.TabPages.Add(AccessPage());
+            tabs.TabPages.Add(WindowsPage());
             tabs.TabPages.Add(SensorPage());
             tabs.TabPages.Add(LivePage());
             tabs.TabPages.Add(BlockedPage());
@@ -125,13 +126,14 @@ namespace Straznik
             begun = true;
             foreach (string[] h in History.Last(200)) AddOld(h);
             activity.Load();
-            RefreshApps(true); timer.Start(); health.Start(); ShowTotals();
+            RefreshApps(true); RefreshShields(); timer.Start(); health.Start(); ShowTotals();
             if (admin) ShowTrusted();
             bool auto = start == "--tray" || (Straznik.Setup.RunningInstalled && admin);
             if (auto || start == "--guard") StartGuard();
             if (start == "--guard") tabs.SelectedIndex = 1;
-            if (start == "--sensors") { tabs.SelectedIndex = 3; Trust.Set("Sensors", 1); }
-            if (start == "--live") { tabs.SelectedIndex = 4; StartLive(); }
+            if (start == "--windows") tabs.SelectedIndex = 3;
+            if (start == "--sensors") { tabs.SelectedIndex = 4; Trust.Set("Sensors", 1); }
+            if (start == "--live") { tabs.SelectedIndex = 5; StartLive(); }
             if (admin && start != "--shot") SetSensors(Trust.Get("Sensors", 0));
         }
 
@@ -252,6 +254,82 @@ namespace Straznik
             p.Controls.Add(Note(L.T("Ordinary programs can read all your files without any permission, and Windows has only one common camera, microphone and location switch for them. Apps from the Store have a switch of their own. Straznik only shows this list and changes nothing.")));
             access.DoubleClick += delegate { OpenSettings(); };
             return p;
+        }
+
+        // ---- protection built into Windows ----
+        private TabPage WindowsPage()
+        {
+            TabPage p = new TabPage(L.T("Windows protection"));
+            SetupList(shields, "Protection", 250, "State", 190, "What it does", 900);
+            p.Controls.Add(shields);
+            p.Controls.Add(Bar(Setup(btnShield, L.T("Turn on"), delegate { Shield(true); }), Setup(btnUnshield, L.T("Undo"), delegate { Shield(false); }),
+                Setup(btnSecurity, L.T("Open Windows Security"), delegate { Sys.OpenAsUser("ms-settings:windowsdefender"); }), Setup(btnShields, L.T("Refresh list"), delegate { RefreshShields(); })));
+            p.Controls.Add(Note(L.T("What the antivirus built into Windows does and what is turned off. Straznik works next to it: when it reports a program, it also asks Microsoft Defender about the file. Undo works only for what was turned on here.")));
+            shields.SelectedIndexChanged += delegate { ShieldButtons(); };
+            btnShield.Enabled = btnUnshield.Enabled = false;
+            return p;
+        }
+
+        private void RefreshShields()
+        {
+            Run(delegate
+            {
+                Dictionary<string, object> d = Defender.Read(); bool home = (Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID", "") as string ?? "").StartsWith("Core", StringComparison.Ordinal);
+                List<Defender.Item> l = Defender.Items(d, home);
+                Ui(delegate
+                {
+                    shields.BeginUpdate(); shields.Items.Clear();
+                    foreach (Defender.Item i in l)
+                    {
+                        ListViewItem v = new ListViewItem(new string[] { L.T(i.Name), i.State, L.T(i.About) }); v.Tag = i; v.ToolTipText = L.T(i.About); v.UseItemStyleForSubItems = false;
+                        v.SubItems[1].ForeColor = i.Good == true ? Color.ForestGreen : i.Good == false ? Color.DarkGoldenrod : SystemColors.WindowText;
+                        shields.Items.Add(v);
+                    }
+                    shields.EndUpdate(); ShieldButtons();
+                });
+            }, null);
+        }
+
+        private Defender.Item SelectedShield() { return shields.SelectedItems.Count == 0 ? null : (Defender.Item)shields.SelectedItems[0].Tag; }
+        private static string Mine(string setting) { return "TurnedOn" + setting; }      // remembers what was turned on here and what it was before
+
+        private void ShieldButtons()
+        {
+            Defender.Item i = SelectedShield();
+            btnShield.Enabled = i != null && i.CanTurnOn; btnUnshield.Enabled = i != null && i.Setting != null && Trust.Get(Mine(i.Setting), -1) >= 0;
+        }
+
+        private void Shield(bool on)
+        {
+            Defender.Item i = SelectedShield();
+            if (i == null || i.Setting == null || NeedAdmin("--windows", "Changing Windows protection")) return;
+            if (on && MessageBox.Show(this, L.F("Turn on: {0}?\n\n{1}\n\nYou can undo it here at any time.", L.T(i.Name), L.T(i.About)), "Straznik", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            btnShield.Enabled = btnUnshield.Enabled = false;
+            Run(delegate
+            {
+                int before = Trust.Get(Mine(i.Setting), 0); object now;
+                if (on && Defender.Read().TryGetValue(i.Setting, out now)) before = Convert.ToInt32(now);
+                bool ok = Defender.Set(i.Setting, on ? 1 : before);
+                if (ok) Trust.Set(Mine(i.Setting), on ? before : -1);
+                Ui(delegate { status.Text = ok ? L.F(on ? "Turned on: {0}." : "Undone: {0}.", L.T(i.Name)) : L.T("Windows did not accept the change. Try it in Windows Security."); RefreshShields(); });
+            }, delegate { RefreshShields(); });
+        }
+
+        // Asks the antivirus about a reported program and adds the answer to the report.
+        private void AskDefender(Incident i)
+        {
+            if (!admin || i.Program.Windows) return;
+            Defender.Verdict v = Defender.Scan(i.Program.Path, false, 120000);
+            i.Antivirus = Defender.Text(v);
+            try { Reports.Save(i); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (v.Answer != Defender.Answer.Found) return;
+            Ui(delegate
+            {
+                Alert(L.F("High risk: {0}", i.Program.File), i.Antivirus);
+                if (MessageBox.Show(this, i.Antivirus + "\n\n" + L.F("End {0} and let Microsoft Defender remove the file?\n\n{1}\n\nYou can restore it from quarantine in Windows Security.", i.Program.File, i.Program.Path), "Straznik", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                End(i);
+                Run(delegate { Defender.Scan(i.Program.Path, true, 120000); bool gone = !File.Exists(i.Program.Path); Ui(delegate { status.Text = L.T(gone ? "Microsoft Defender removed the file." : "The file is still there. Open Windows Security to see why."); }); }, null);
+            });
         }
 
         private void RefreshAccess()
@@ -634,6 +712,7 @@ namespace Straznik
                 if (i.Frozen) Ask(i);
                 ShowTotals();
             });
+            Run(delegate { AskDefender(i); }, null);
         }
 
         private void SetMode(int m)

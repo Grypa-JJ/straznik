@@ -9,7 +9,7 @@ $src = Get-ChildItem (Join-Path $here 'src') -Filter *.cs | ForEach-Object { $_.
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /unsafe+ /codepage:65001 /warn:4 `
     "/out:$Out" "/win32manifest:$(Join-Path $here 'src\app.manifest')" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
-    /r:System.IO.Compression.dll /r:Microsoft.CSharp.dll `
+    /r:System.Management.dll /r:System.IO.Compression.dll /r:Microsoft.CSharp.dll `
     "/resource:$(Join-Path $here 'lang\pl.txt'),pl.txt" `
     $src
 if ($LASTEXITCODE -ne 0) { throw "Build failed (code $LASTEXITCODE). If Straznik is running, close it first." }
