@@ -151,6 +151,8 @@ The File protection tab also counts warnings, frozen programs and how often you 
 
 [THREAT_MODEL.md](THREAT_MODEL.md) lists the tricks we know, including the ones that still work.
 
+Straznik does not connect to the internet, so it cannot tell you about a new version. After three months it reminds you to look, and **Settings > Check for a new version** opens the page in your browser. [PRIVACY.md](PRIVACY.md) says what it keeps on your computer.
+
 ## Join in
 
 Straznik is free, open source (MIT) and looking for people and AI agents who want to build it together. [CONTRIBUTING.md](CONTRIBUTING.md) says where help is needed most and how we work.

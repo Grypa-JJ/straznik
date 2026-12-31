@@ -801,6 +801,17 @@ namespace Straznik
             Check("sharing: file names become types with counts", !h.Contains("divorce") && !h.Contains("salaries") && !h.Contains("beach") && !h.Contains("noextension") && h.Contains("***.docx") && h.Contains("***.jpg") && h.Contains("PESEL") && !h.Contains(@"D:\Work"));
             Check("sharing: the program, the address and the amount stay", h.Contains("x.exe") && h.Contains("example.com") && h.Contains("87 KB"));
             Reports.Mask m = new Reports.Mask(true, new string[] { @"D:\Users\Public\a.txt" });
+            byte[] made = new byte[256]; made[0x3C] = 0x80; made[0x80] = (byte)'P'; made[0x81] = (byte)'E'; BitConverter.GetBytes(1798675200u).CopyTo(made, 0x88);
+            DateTime on = Release.BuiltOn(made), real = Release.Built();
+            Check("version: the date of building is read from the file", on == new DateTime(2026, 12, 31) && real.Year >= 2026 && real <= DateTime.UtcNow.AddMinutes(5) && Release.BuiltOn(new byte[3]) == DateTime.MinValue);
+            string keep = Store.Dir, tempDir = Path.Combine(Path.GetTempPath(), "straznik-version-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Store.Dir = tempDir;
+                bool early = Release.Remind(on, on.AddDays(80)), first = Release.Remind(on, on.AddDays(91)), again = Release.Remind(on, on.AddDays(100)), later = Release.Remind(on, on.AddDays(125));
+                Check("version: a reminder after three months, then once in 30 days", !early && first && !again && later && !Release.Old(DateTime.MinValue, on));
+            }
+            finally { Store.Dir = keep; if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
             string about; using (MainForm f = new MainForm("--shot")) about = f.ProblemText();
             Check("problem report: tells the version and the state, and no names", about.StartsWith("Straznik 0.") && about.Contains("Protection: off") && about.IndexOf(Environment.UserName, StringComparison.OrdinalIgnoreCase) < 0 && about.IndexOf("C:\\", StringComparison.Ordinal) < 0);
             Check("sharing: the name of the computer and of the current user are hidden, Public is not a person", !m.Text("on " + Environment.MachineName + " by " + Environment.UserName).Contains(Environment.MachineName) && m.Text(@"D:\Users\Public\a.txt").Contains("Public"));

@@ -28,7 +28,7 @@ namespace Straznik
         private readonly TabControl about = new TabControl();
         private readonly ComboBox cmbAccess = new ComboBox(), cmbApps = new ComboBox();
         private Dictionary<string, ScanResult> ratings = new Dictionary<string, ScanResult>();
-        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button(), btnTake = new Button(), btnGive = new Button(), btnProblem = new Button();
+        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button(), btnTake = new Button(), btnGive = new Button(), btnProblem = new Button(), btnNew = new Button();
         private readonly Activity activity = new Activity();
         private List<Access> rights = new List<Access>();
         private List<string> cutOff = new List<string>();
@@ -136,6 +136,7 @@ namespace Straznik
             if (start == "--windows") tabs.SelectedIndex = 3;
             if (start == "--sensors") { tabs.SelectedIndex = 4; Trust.Set("Sensors", 1); }
             if (start == "--live") { tabs.SelectedIndex = 5; StartLive(); }
+            if (start != "--shot" && Release.Remind(Release.Built(), DateTime.UtcNow)) { string old = L.T("This version is more than three months old. Settings > Check for a new version opens the page with the newest one."); status.Text = old; Alert("Straznik", old); }
             if (admin && start != "--shot") SetSensors(Trust.Get("Sensors", 0));
         }
 
@@ -534,8 +535,10 @@ namespace Straznik
                 Trust.Remove((string)trusted.SelectedItems[0].Tag); ShowTrusted();
             })));
             p.Controls.Add(Bar(Setup(btnInstall, Straznik.Setup.Installed ? L.T("Update the installed copy") : L.T("Install and start with Windows"), delegate { InstallNow(); }),
-                Setup(btnRemove, L.T("Uninstall"), delegate { UninstallNow(); }), cmbLang, installInfo));
+                Setup(btnRemove, L.T("Uninstall"), delegate { UninstallNow(); }), Setup(btnNew, L.T("Check for a new version"), delegate { Sys.OpenAsUser(Release.Page); }), cmbLang, installInfo));
             btnInstall.Enabled = !Straznik.Setup.RunningInstalled; btnRemove.Enabled = Straznik.Setup.Installed; btnUntrust.Enabled = admin;
+            DateTime built = Release.Built();
+            p.Controls.Add(Note(L.F("Version {0}, built on {1}. Straznik does not connect to the internet, so it cannot tell you about a new version. The button opens the page in your browser.", Application.ProductVersion, built == DateTime.MinValue ? "?" : built.ToLocalTime().ToString("yyyy-MM-dd"))));
             p.Controls.Add(Note(L.T("Installing copies Straznik to Program Files, where other programs cannot replace it, and starts it with Windows without asking for administrator rights each time.")));
             return p;
         }

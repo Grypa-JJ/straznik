@@ -10,6 +10,47 @@ using Microsoft.Win32;
 
 namespace Straznik
 {
+    // Straznik never connects to the internet, so it cannot know about a newer version. It knows how old it is and reminds you to look.
+    public static class Release
+    {
+        public const string Page = "https://github.com/Grypa-JJ/straznik/releases";
+        public const int OldDays = 90, RemindDays = 30;
+        private static string Reminded { get { return Path.Combine(Store.Dir, "version-reminder.txt"); } }
+
+        // The compiler writes the moment of building into the file.
+        public static DateTime BuiltOn(byte[] head)
+        {
+            if (head.Length < 0x40) return DateTime.MinValue;
+            int pe = BitConverter.ToInt32(head, 0x3C);
+            if (pe < 0 || pe > head.Length - 12 || BitConverter.ToInt32(head, pe) != 0x4550) return DateTime.MinValue;
+            return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(BitConverter.ToUInt32(head, pe + 8));
+        }
+
+        public static DateTime Built()
+        {
+            byte[] b = new byte[4096];
+            try { using (FileStream f = new FileStream(Process.GetCurrentProcess().MainModule.FileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) f.Read(b, 0, b.Length); }
+            catch (IOException) { return DateTime.MinValue; } catch (UnauthorizedAccessException) { return DateTime.MinValue; }
+            return BuiltOn(b);
+        }
+
+        // A date from the future or from long ago is not a real date of building.
+        public static bool Old(DateTime built, DateTime now) { double d = (now - built).TotalDays; return built.Year >= 2026 && d > OldDays; }
+
+        // True at most once in 30 days.
+        public static bool Remind(DateTime built, DateTime now)
+        {
+            if (!Old(built, now)) return false;
+            try
+            {
+                if (File.Exists(Reminded) && Math.Abs((now - File.GetLastWriteTimeUtc(Reminded)).TotalDays) < RemindDays) return false;
+                Directory.CreateDirectory(Store.Dir); File.WriteAllText(Reminded, "1"); File.SetLastWriteTimeUtc(Reminded, now);
+                return true;
+            }
+            catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+        }
+    }
+
     // Installs into Program Files, where ordinary programs cannot replace the file, and starts protection at logon
     // through Task Scheduler, so Windows does not ask for administrator rights every time.
     public static class Setup
