@@ -62,7 +62,7 @@ $groups = @{
             & $exe push "git://$ip/d.git" HEAD:refs/heads/x 2>&1 | Out-Null; Pop-Location })
         (App 'Python: read a folder of tables' '' '' "$env:pythonLocation\python.exe|C:\hostedtoolcache\windows\Python\3*\x64\python.exe" '' { & $exe -c "import glob,csv,os,sys;print(sum(len(list(csv.reader(open(f)))) for f in glob.glob(os.path.join(sys.argv[1],'*.csv'))))" "$docs\Work" | Out-Null })
         (App 'Node: npm install' '' '' "$pf\nodejs\npm.cmd" '' { New-Item -ItemType Directory -Force "$docs\web" | Out-Null; Push-Location "$docs\web"; & $exe init -y 2>&1 | Out-Null; & $exe install express typescript eslint 2>&1 | Out-Null; Pop-Location })
-        (App '.NET: build a project' '' '' "$pf\dotnet\dotnet.exe" '' { & $exe new console -o "$docs\app" 2>&1 | Out-Null; & $exe build "$docs\app" 2>&1 | Out-Null })
+        (App '.NET: build a project' '' '' "$pf\dotnet\dotnet.exe" '' { & $exe new console -o "$docs\app" 2>&1 | Out-Null; & $exe build "$docs\app" -nodeReuse:false -p:UseSharedCompilation=false 2>&1 | Out-Null })
         (App 'ssh with a key' '' '' "$env:SystemRoot\System32\OpenSSH\ssh.exe" '' { & $exe -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=8 git@github.com 2>&1 | Out-Null })
         (App 'VS Code: open Documents' 'vscode' 'Microsoft.VisualStudioCode' "$pf\Microsoft VS Code\Code.exe|$la\Programs\Microsoft VS Code\Code.exe" "`"$docs`"")
         (App 'PuTTY' 'putty.install' 'PuTTY.PuTTY' "$pf\PuTTY\putty.exe" '')
