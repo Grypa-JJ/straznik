@@ -523,13 +523,19 @@ namespace Straznik
                 f.Answered = delegate(SensorAsk x, bool allow) { said.Add(x.Name + " " + allow); x.State = allow ? AskState.Allowed : AskState.Denied; };
                 Func<string, Form> ask = delegate(string app) { SensorAsk a = new SensorAsk(); a.Use = new SensorUse(); a.Use.App = app; a.Pids = new List<int>(); a.Asked = DateTime.Now; return f.Question(a); };
                 Action<Form> press = delegate(Form q) { Sheet.Press(q, L.T("Allow this time")); };
-                Form one = ask(@"C:\one.exe"), two = ask(@"C:\two.exe");
-                press(two); two.Close();
-                Check("question: a click right after it appears does not count", said.Count == 0 && two.Visible);
-                Thread.Sleep(750); press(two); two.Close(); press(one); one.Close();
-                Check("question: a double click does not answer the next one", said.Count == 1 && said[0] == "two.exe True" && one.Visible && !two.Visible);
-                Thread.Sleep(750); one.Close();
-                Check("question: closing it later means no", said.Count == 2 && said[1] == "one.exe False");
+                // Everything here has to happen within the 700 ms when nothing counts. A busy test machine sometimes stops for longer: then the try says nothing, so it is repeated.
+                Form one, two;
+                for (int tries = 1; ; tries++)
+                {
+                    said.Clear(); one = ask(@"C:\one.exe"); two = ask(@"C:\two.exe"); Stopwatch w = Stopwatch.StartNew();
+                    press(two); two.Close(); bool early = said.Count == 0 && two.Visible; long a = w.ElapsedMilliseconds;
+                    Thread.Sleep(750); w.Restart(); press(two); two.Close(); press(one); one.Close(); bool twice = said.Count == 1 && said[0] == "two.exe True" && one.Visible && !two.Visible; long b = w.ElapsedMilliseconds;
+                    Thread.Sleep(750); one.Close(); bool later = said.Count == 2 && said[1] == "one.exe False";
+                    if ((a > 600 || b > 600) && tries < 4) continue;
+                    Check("question: a click right after it appears does not count", early); Check("question: a double click does not answer the next one", twice); Check("question: closing it later means no", later);
+                    if (tries > 1 || !early || !twice) t.Info("the clicks took " + a + " and " + b + " ms, try " + tries);
+                    break;
+                }
 
                 ProgramFacts note = History.Parse(new string[] { "2026-12-31 10:00:00", "chrome.exe", "2", "100", "x", "allowed by you", "" }).Program;
                 Check("lure question: its event cannot be used against the browser", note.File == "chrome.exe" && note.Path == "");
