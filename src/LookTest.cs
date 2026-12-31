@@ -178,7 +178,7 @@ namespace Straznik
 
         private static void Fits(Checks t, string language)
         {
-            L.Load(language); List<string> cut = new List<string>(); double scale; int seen = 0;
+            L.Load(language); List<string> cut = new List<string>(); double scale; int seen = 0; bool squeezed;
             using (Form f = new Form())
             using (MainForm m = new MainForm("--shot"))
             {
@@ -189,6 +189,7 @@ namespace Straznik
                     f.ClientSize = new System.Drawing.Size((int)(size.Width * scale), (int)(size.Height * scale));
                     foreach (string name in MainForm.PageNames.Concat(new string[] { "off", "calm", "camera", "uses", "frozen" })) { m.Pretend(name); Pump(40); seen++; cut.AddRange(Cut(h.Child).Select(x => name + " " + size.Width + ": " + x)); }
                 }
+                f.ClientSize = new System.Drawing.Size((int)(330 * scale), (int)(260 * scale)); m.Pretend("events"); Pump(40); squeezed = Cut(h.Child).Any();      // the check itself has to notice a window that is too small
                 Form welcome = m.WelcomeWindow(), week = m.ReviewWindow(new Dictionary<string, int> { { @"C:\Users\x\AppData\Local\Programs\backup\backup.exe", 4 } }), problem = m.ProblemWindow();
                 foreach (Form q in new Form[] { welcome, week, problem, m.Question(Ask(@"C:\x\Meeting.exe", true)), m.Question(Ask(@"C:\x\Meeting.exe", false)), m.Ask(MainForm.Thief()) })
                 {
@@ -197,7 +198,7 @@ namespace Straznik
                     q.Close();
                 }
             }
-            t.Check("window: no text is cut off, " + language + ", " + seen + " pictures " + string.Join(" / ", cut.Take(12).ToArray()), cut.Count == 0 && seen == 34);
+            t.Check("window: no text is cut off, " + language + ", " + seen + " pictures " + string.Join(" / ", cut.Take(12).ToArray()), cut.Count == 0 && seen == 34 && squeezed);
         }
 
         private static void RunPages(Checks t)
