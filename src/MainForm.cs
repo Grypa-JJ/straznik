@@ -578,7 +578,7 @@ namespace Straznik
             using (FileStream fs = new FileStream(i.Program.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 hash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
             if (MessageBox.Show(this, L.F("Open virustotal.com with the fingerprint of {0}?\n\n{1}\n\nThe site will see this fingerprint and your IP address, but not the file.", i.Program.File, hash), "Straznik",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Process.Start("explorer.exe", "\"https://www.virustotal.com/gui/file/" + hash + "\"").Dispose();
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Sys.OpenAsUser("https://www.virustotal.com/gui/file/" + hash);
         }
 
         private void End(Incident i)
@@ -593,8 +593,7 @@ namespace Straznik
         private void Open(Incident i)
         {
             if (i.ReportPath == null || !File.Exists(i.ReportPath)) { status.Text = L.T("The report file does not exist."); return; }
-            // Explorer opens the browser with normal rights, not as administrator.
-            Process.Start("explorer.exe", "\"" + i.ReportPath + "\"").Dispose();
+            Sys.OpenAsUser(i.ReportPath);
         }
 
         private void OnClosingWindow(object sender, FormClosingEventArgs e)
@@ -613,6 +612,7 @@ namespace Straznik
             StopSensors();
             Trust.Set("Sensors", mode);
             cmbSensors.SelectedIndex = mode;
+            if (mode != 2) Devices.Recover();
             if (mode == 0) { MicCover.Recover(); sensorInfo.Text = ""; return; }
             if (mode == 2)
             {
@@ -630,7 +630,7 @@ namespace Straznik
         private void StopSensors()
         {
             if (watch != null) { watch.Dispose(); watch = null; }
-            if (admin && Trust.Get("Sensors", 0) == 2) { Devices.Enable(Devices.Cameras()); Devices.Enable(Devices.Microphones()); }
+            if (admin && Trust.Get("Sensors", 0) == 2) Devices.Recover();
         }
 
         private void MicTampered()

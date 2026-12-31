@@ -363,15 +363,15 @@ namespace Straznik
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
         {
             this.name = name;
-            engine = new GuardEngine(FactsOf, trusted, delegate(string p) { try { return new FileInfo(DosPath(p)).Length; } catch (Exception) { return 0; } },
-                delegate(string p) { return Sampler.CheckFile(DosPath(p)); }, delegate(Incident i)
+            engine = new GuardEngine(FactsOf, delegate(ProgramFacts p) { return Patience.Try(delegate { return trusted(p); }, false, 3000); }, delegate(string p) { return Patience.Try(delegate { return new FileInfo(DosPath(p)).Length; }, 0L, 1000); },
+                delegate(string p) { return Patience.Try(delegate { return Sampler.CheckFile(DosPath(p)); }, new List<string>(), 1500); }, delegate(Incident i)
                 {
                     for (int k = 0; k < i.Addresses.Count; k++) { string n; if (names.TryGetValue(i.Addresses[k], out n)) i.Addresses[k] = n + " (" + i.Addresses[k] + ")"; }
                     report(i);
                 });
             engine.Parent = ParentOf;
             engine.FullName = delegate(string p) { return Sys.LongPath(DosPath(p)); };
-            engine.IsBroken = delegate(string p) { return Damage.IsBroken(DosPath(p)); };
+            engine.IsBroken = delegate(string p) { return Patience.Try(delegate { return Damage.IsBroken(DosPath(p)); }, false, 1000); };
         }
 
         // Short-lived programs may be gone before they are rated, so their paths are remembered from the start event.
@@ -379,7 +379,7 @@ namespace Straznik
         {
             Proc q; string path = Sys.PathOf(pid);
             if (string.IsNullOrEmpty(path)) path = procs.TryGetValue(pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : null;
-            return path == null ? null : Facts.OfFile(path);
+            return path == null ? null : Facts.OfFile(path, 3000);
         }
 
         private int ParentOf(int pid)
@@ -414,7 +414,7 @@ namespace Straznik
 
         private void Work()
         {
-            DateTime tick = DateTime.Now, beat = DateTime.Now; long seen = -1;
+            DateTime tick = DateTime.Now, beat = DateTime.Now; long seen = -1, lost = 0;
             while (!queue.IsCompleted)
             {
                 Item i;
@@ -432,6 +432,8 @@ namespace Straznik
                 {
                     // Opening any file must produce an event. If none arrived since the last beat, Windows stopped reporting.
                     beat = now;
+                    if (Dropped - lost > 1000) Tell(L.T("So many things happen at once that Straznik cannot check all of them. If you are not copying or installing anything, a program may be trying to blind it."));
+                    lost = Dropped;
                     if (seen == Events) { Restart(); seen = -1; }
                     else { seen = Events; try { using (File.Open(selfPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { } } catch (IOException) { } }
                 }

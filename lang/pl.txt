@@ -256,3 +256,4 @@ yellow => żółty
 {0} wants to use the microphone. => {0} chce użyć mikrofonu.
 {0}: rated red => {0}: ocena czerwona
 {0}: something suspicious was added => {0}: przybyło coś podejrzanego
+So many things happen at once that Straznik cannot check all of them. If you are not copying or installing anything, a program may be trying to blind it. => Dzieje się tak dużo naraz, że Strażnik nie nadąża ze sprawdzaniem. Jeśli nic nie kopiujesz ani nie instalujesz, jakiś program może próbować go oślepić.

@@ -36,32 +36,57 @@ namespace Straznik
         {
             string key;
             try { FileInfo fi = new FileInfo(path); key = path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; } catch (IOException) { key = path; }
-            lock (cache)
-            {
-                ProgramFacts f;
-                if (cache.TryGetValue(key, out f)) return f;
-                f = new ProgramFacts();
-                f.Path = path; f.File = Path.GetFileName(path);
-                f.Script = Scripts.Contains(f.File);
-                f.Signature = Sys.Signature(path);
-                f.Signed = f.Signature.StartsWith("valid", StringComparison.Ordinal);
-                f.Microsoft = f.Signature.StartsWith("valid: Microsoft ", StringComparison.Ordinal);
-                bool inWindows = Under(path, Sys.WindowsDir);
-                // The folder alone proves nothing: ordinary programs can write to some folders inside Windows.
-                f.Windows = inWindows && f.Microsoft;
-                f.Tool = f.Windows && Tools.Contains(f.File);
-                f.SafePlace = f.Windows || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
-                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                f.RiskyPlace = Under(path, Path.GetTempPath()) || path.IndexOf("\\AppData\\Local\\Temp\\", StringComparison.OrdinalIgnoreCase) >= 0 || (inWindows && !f.Signed)
-                    || path.IndexOf("\\Downloads\\", StringComparison.OrdinalIgnoreCase) >= 0 || Under(path, Path.Combine(home, "Downloads")) || path.IndexOf("\\Users\\Public\\", StringComparison.OrdinalIgnoreCase) >= 0;
-                cache[key] = f;
-                return f;
-            }
+            ProgramFacts f;
+            // The size and the date can be forged, so what is known about a file that ordinary programs can replace is checked again.
+            lock (cache) if (cache.TryGetValue(key, out f) && (f.SafePlace || (DateTime.UtcNow - f.CheckedAt).TotalMinutes < 5)) return f;
+            f = Describe(path, Sys.Signature(path));
+            lock (cache) { if (cache.Count > 5000) cache.Clear(); cache[key] = f; }
+            return f;
+        }
+
+        // The same, but never waits long: a program can hold its own file so that checking it takes forever. Then it counts as unsigned.
+        public static ProgramFacts OfFile(string path, int maxMs) { return Patience.Try(delegate { return OfFile(path); }, null, maxMs) ?? Describe(path, "unknown"); }
+
+        private static ProgramFacts Describe(string path, string signature)
+        {
+            ProgramFacts f = new ProgramFacts();
+            f.CheckedAt = DateTime.UtcNow;
+            f.Path = path; f.File = Path.GetFileName(path);
+            f.Script = Scripts.Contains(f.File);
+            f.Signature = signature;
+            f.Signed = f.Signature.StartsWith("valid", StringComparison.Ordinal);
+            f.Microsoft = f.Signature.StartsWith("valid: Microsoft ", StringComparison.Ordinal);
+            bool inWindows = Under(path, Sys.WindowsDir);
+            // The folder alone proves nothing: ordinary programs can write to some folders inside Windows.
+            f.Windows = inWindows && f.Microsoft;
+            f.Tool = f.Windows && Tools.Contains(f.File);
+            f.SafePlace = f.Windows || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) || Under(path, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            f.RiskyPlace = Under(path, Path.GetTempPath()) || path.IndexOf("\\AppData\\Local\\Temp\\", StringComparison.OrdinalIgnoreCase) >= 0 || (inWindows && !f.Signed)
+                || path.IndexOf("\\Downloads\\", StringComparison.OrdinalIgnoreCase) >= 0 || Under(path, Path.Combine(home, "Downloads")) || path.IndexOf("\\Users\\Public\\", StringComparison.OrdinalIgnoreCase) >= 0;
+            return f;
         }
 
         private static bool Under(string path, string dir)
         {
             return !string.IsNullOrEmpty(dir) && path.StartsWith(dir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // Runs a check that a hostile program could make last forever. Gives up after a while, so that protection keeps working.
+    public static class Patience
+    {
+        private static int stuck;
+        public static int Stuck { get { return stuck; } }
+
+        public static T Try<T>(Func<T> f, T otherwise, int ms)
+        {
+            if (stuck >= 30) return otherwise;
+            System.Threading.Tasks.Task<T> t = System.Threading.Tasks.Task.Factory.StartNew(f);
+            try { if (t.Wait(ms)) return t.Result; } catch (AggregateException) { return otherwise; }
+            System.Threading.Interlocked.Increment(ref stuck);
+            t.ContinueWith(delegate(System.Threading.Tasks.Task<T> x) { Exception ignored = x.Exception; System.Threading.Interlocked.Decrement(ref stuck); });
+            return otherwise;
         }
     }
 

@@ -49,7 +49,7 @@ This is off at first. Choose **Ask me every time** in the Camera and microphone 
 3. **Allow this time**: the program continues. When it stops using the device for 10 seconds, the permission ends and the next use asks again.
 4. **Deny**, or no answer within a minute: a program that wanted the microphone hears silence. A program that wanted the camera loses it, because Straznik disconnects the camera for a moment.
 
-There is also a mode that turns the devices off completely, like Device Manager does, for as long as Straznik is running.
+There is also a mode that turns the devices off completely, like Device Manager does, for as long as Straznik is running. Devices you turned off yourself stay off.
 
 Permission is given to a program, not to a website: if you allow your browser, Straznik cannot tell which page is using the camera. The browser asks about that itself.
 
@@ -99,6 +99,7 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 - It does not see code injected into a program that is allowed to read the data, such as your browser.
 - The live view does not see direct Windows API or TPM calls, and the scan does not see code an app downloads at run time.
 - A program that already has administrator rights can turn Straznik off.
+- Protection against attacks on Straznik itself works only in the installed copy. A copy started from Downloads or another ordinary folder can be replaced by any of your programs.
 - It is not an antivirus. Keep yours on.
 
 ## Install

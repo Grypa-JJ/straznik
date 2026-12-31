@@ -32,15 +32,7 @@ namespace Straznik
             string to = Path.Combine(Folder, "data");
             if (!Directory.Exists(to) && Directory.Exists(Store.Dir)) CopyData(Store.Dir, to);
 
-            dynamic svc = Service(), t = svc.NewTask(0);
-            string user = WindowsIdentity.GetCurrent().Name;
-            t.RegistrationInfo.Description = "Starts Straznik protection when you sign in.";
-            t.Principal.UserId = user; t.Principal.LogonType = 3; t.Principal.RunLevel = 1;
-            dynamic trigger = t.Triggers.Create(9); trigger.UserId = user;
-            dynamic action = t.Actions.Create(0); action.Path = Exe; action.Arguments = "--tray"; action.WorkingDirectory = Folder;
-            t.Settings.ExecutionTimeLimit = "PT0S"; t.Settings.DisallowStartIfOnBatteries = false; t.Settings.StopIfGoingOnBatteries = false;
-            t.Settings.MultipleInstances = 2; t.Settings.Priority = 5; t.Settings.AllowDemandStart = true;
-            svc.GetFolder("\\").RegisterTaskDefinition(Task, t, 6, null, null, 3);
+            Register(Task, Exe, "--tray", Folder, true);
 
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
             dynamic link = shell.CreateShortcut(Shortcut);
@@ -59,6 +51,38 @@ namespace Straznik
             Directory.CreateDirectory(to);
             foreach (string f in Directory.GetFiles(from)) if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
         }
+
+        // Windows gives a task the user's own environment variables, which any program of that user can set. With some of them
+        // (COR_PROFILER) .NET loads a foreign DLL into the program it starts, and here that program has administrator rights.
+        // So the task goes through cmd.exe, which is not a .NET program and can clear them first. /d skips the user's AutoRun command.
+        private static readonly string[] Unsafe = { "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH", "COR_PROFILER_PATH_32", "COR_PROFILER_PATH_64",
+            "APPDOMAIN_MANAGER_ASM", "APPDOMAIN_MANAGER_TYPE", "COMPLUS_Version", "COMPLUS_InstallRoot", "DEVPATH" };
+
+        public static string CleanStart(string exe, string args)
+        {
+            string sys = Environment.SystemDirectory;
+            return "/d /c " + string.Join(" & ", Unsafe.Select(v => "set \"" + v + "=\"").ToArray()) + " & set \"PATH=" + sys + ";" + Sys.WindowsDir + "\" & start \"\" \"" + exe + "\" " + args;
+        }
+
+        // clean = false is used only by the test that shows why this is needed.
+        public static void Register(string task, string exe, string args, string folder, bool clean)
+        {
+            dynamic svc = Service(), t = svc.NewTask(0);
+            WindowsIdentity me = WindowsIdentity.GetCurrent();
+            t.RegistrationInfo.Description = "Starts Straznik protection when you sign in.";
+            t.Principal.UserId = me.Name; t.Principal.LogonType = 3; t.Principal.RunLevel = 1;
+            dynamic trigger = t.Triggers.Create(9); trigger.UserId = me.Name;
+            dynamic action = t.Actions.Create(0);
+            action.Path = clean ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : exe; action.Arguments = clean ? CleanStart(exe, args) : args; action.WorkingDirectory = folder;
+            t.Settings.ExecutionTimeLimit = "PT0S"; t.Settings.DisallowStartIfOnBatteries = false; t.Settings.StopIfGoingOnBatteries = false;
+            t.Settings.MultipleInstances = 2; t.Settings.Priority = 5; t.Settings.AllowDemandStart = true;
+            // The user may read and start the task. Only administrators may change it.
+            svc.GetFolder("\\").RegisterTaskDefinition(task, t, 6, null, null, 3, "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;" + me.User.Value + ")");
+        }
+
+        public static string Rights(string task) { return Service().GetFolder("\\").GetTask(task).GetSecurityDescriptor(4); }
+        public static void Run(string task) { Service().GetFolder("\\").GetTask(task).Run(null); }
+        public static void Delete(string task) { Service().GetFolder("\\").DeleteTask(task, 0); }
 
         private static dynamic Service()
         {
@@ -93,9 +117,8 @@ namespace Straznik
         {
             StopOthers();
             string old = Store.Dir;
-            foreach (string d in new string[] { old, Path.Combine(Folder, "data") }) { Store.Dir = d; try { MicCover.Recover(); } catch (COMException) { } }
+            foreach (string d in new string[] { old, Path.Combine(Folder, "data") }) { Store.Dir = d; Devices.Recover(); try { MicCover.Recover(); } catch (COMException) { } }
             Store.Dir = old;
-            Devices.Enable(Devices.Cameras()); Devices.Enable(Devices.Microphones());
             Decoys.Remove();
             foreach (string exe in Firewall.Blocked()) Firewall.UnblockExe(exe);
             try { Service().GetFolder("\\").DeleteTask(Task, 0); } catch (IOException) { } catch (COMException) { }
@@ -122,20 +145,37 @@ namespace Straznik
         private static extern bool ChangeWindowMessageFilterEx(IntPtr h, uint msg, uint action, IntPtr info);
 
         public static readonly uint ShowMessage = RegisterWindowMessageW("StraznikShowWindow");
-        private const string Name = "Global\\StraznikIsRunning";
+        public const string Name = "Global\\StraznikIsRunning";
         private static Mutex mutex;
 
         public static bool Exists()
         {
-            try { Mutex m; if (!Mutex.TryOpenExisting(Name, out m)) return false; m.Dispose(); return true; }
-            catch (UnauthorizedAccessException) { return true; }       // started by the administrator
+            try { Mutex m; if (!Mutex.TryOpenExisting(Name, out m)) return false; m.Dispose(); }
+            catch (UnauthorizedAccessException) { }       // started by the administrator
+            // Any program can create something with this name to keep Straznik from starting, so there must also be a real copy.
+            // For a copy with administrator rights only another one with administrator rights counts.
+            int me = Process.GetCurrentProcess().Id; bool admin = Sys.IsAdmin(), found = false; string self = Process.GetCurrentProcess().MainModule.FileName;
+            foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(self)).Concat(Process.GetProcessesByName("Straznik")))
+            {
+                int pid = p.Id; p.Dispose();
+                if (found || pid == me) continue;
+                string path = Sys.PathOf(pid);
+                found = path != null && (path.Equals(self, StringComparison.OrdinalIgnoreCase) || path.Equals(Setup.Exe, StringComparison.OrdinalIgnoreCase)) && (!admin || Sys.IsElevated(pid));
+            }
+            return found;
         }
 
         public static bool Take(int waitMs)
         {
             for (int t = 0; ; t += 200)
             {
-                if (!Exists()) { bool created; mutex = new Mutex(false, Name, out created); if (created) return true; mutex.Dispose(); }
+                if (!Exists())
+                {
+                    bool created = true;
+                    try { mutex = new Mutex(false, Name, out created); } catch (UnauthorizedAccessException) { mutex = null; return true; }
+                    if (created || !Exists()) return true;
+                    mutex.Dispose(); mutex = null;
+                }
                 if (t >= waitMs) return false;
                 Thread.Sleep(200);
             }

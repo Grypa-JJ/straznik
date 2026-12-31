@@ -313,8 +313,55 @@ namespace Straznik
         public static List<string> Cameras() { return List(CameraClass); }
         public static List<string> Microphones() { return List(AudioClass).Where(s => s.IndexOf("{0.0.1.", StringComparison.Ordinal) >= 0).ToList(); }
 
-        public static int Disable(IEnumerable<string> ids) { return ids.Count(id => { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Disable_DevNode(d, 5) == 0; }); }
-        public static int Enable(IEnumerable<string> ids) { return ids.Count(id => { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Enable_DevNode(d, 0) == 0; }); }
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Get_DevNode_Status(out uint status, out uint problem, uint dev, uint flags);
+
+        // Replaced by the tests, so that they never touch real devices.
+        public static Func<string, bool> IsOff = delegate(string id) { uint d, st, pr; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Get_DevNode_Status(out st, out pr, d, 0) == 0 && pr == 22; };
+        public static Func<string, bool> TurnOff = delegate(string id) { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Disable_DevNode(d, 5) == 0; };
+        public static Func<string, bool> TurnOn = delegate(string id) { uint d; return CM_Locate_DevNodeW(out d, id, 0) == 0 && CM_Enable_DevNode(d, 0) == 0; };
+
+        private static string NoteFile { get { return Path.Combine(Store.Dir, "disabled-devices.txt"); } }
+        private static readonly object gate = new object();
+
+        // The devices Straznik switched off itself, also before a crash. A camera you disabled on your own is never on this list.
+        private static HashSet<string> Ours() { return new HashSet<string>(File.Exists(NoteFile) ? File.ReadAllLines(NoteFile) : new string[0], StringComparer.OrdinalIgnoreCase); }
+
+        private static void Remember(HashSet<string> ours)
+        {
+            if (ours.Count == 0) { File.Delete(NoteFile); return; }
+            Directory.CreateDirectory(Store.Dir); File.WriteAllLines(NoteFile, ours.ToArray());
+        }
+
+        // Returns how many of the devices are off now.
+        public static int Disable(IEnumerable<string> ids)
+        {
+            lock (gate)
+            {
+                HashSet<string> ours = Ours(); int off = 0;
+                foreach (string id in ids)
+                {
+                    if (IsOff(id)) { off++; continue; }
+                    bool known = !ours.Add(id);
+                    Remember(ours);                  // before the change, so that a crash cannot leave a device off for good
+                    if (TurnOff(id)) off++; else if (!known) { ours.Remove(id); Remember(ours); }
+                }
+                return off;
+            }
+        }
+
+        // Switches on only what Straznik switched off.
+        public static void GiveBack(IEnumerable<string> ids)
+        {
+            lock (gate)
+            {
+                HashSet<string> ours = Ours();
+                foreach (string id in ids.Where(ours.Contains).ToArray()) if (TurnOn(id) || !IsOff(id)) ours.Remove(id);
+                Remember(ours);
+            }
+        }
+
+        public static void Recover() { lock (gate) if (File.Exists(NoteFile)) GiveBack(Ours()); }
     }
 
     public sealed class RealHands : ISensorHands
@@ -331,8 +378,10 @@ namespace Straznik
         {
             string path = Sys.PathOf(pid);
             if (path == null) return false;
-            ProgramFacts p = Facts.OfFile(path);
-            return !p.Windows && Blocker.Freeze(pid, path);       // freezing parts of Windows could hang the computer
+            ProgramFacts p = Facts.OfFile(path, 1000);
+            // Freezing parts of Windows could hang the computer. Services are left alone too: any program can write a false record
+            // of use, and it must not be able to make Straznik freeze, for example, an antivirus.
+            return !p.Windows && !Sys.IsService(pid) && Blocker.Freeze(pid, path);
         }
 
         public void Resume(int pid) { string path = Sys.PathOf(pid); if (path != null) Blocker.Resume(pid, path); }
@@ -341,10 +390,10 @@ namespace Straznik
         public bool CutCamera()
         {
             foreach (string id in Devices.Cameras()) if (!cut.Contains(id)) cut.Add(id);
-            return Devices.Disable(cut) > 0;
+            return cut.Count > 0 && Devices.Disable(cut) == cut.Count;
         }
 
-        public void ReleaseCamera() { if (cut.Count > 0) { Devices.Enable(cut); cut.Clear(); } }
+        public void ReleaseCamera() { if (cut.Count > 0) { Devices.GiveBack(cut); cut.Clear(); } }
     }
 
     // Wakes the gate as soon as Windows writes a new record.

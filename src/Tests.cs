@@ -106,7 +106,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -463,6 +463,41 @@ namespace Straznik
             Check("autostart: the administrator's longer list is not all new", Autostart.Added(now.Concat(new string[] { "scheduled task\ta\tb" }).ToList(), true).Count == 0);
         }
 
+        // Attacks on Straznik itself.
+        private static void OwnSafety(string dir)
+        {
+            HashSet<string> off = new HashSet<string> { "mic-user-turned-off" }; string[] all = { "cam", "mic", "mic-user-turned-off" };
+            Func<string, bool> a = Devices.IsOff, b = Devices.TurnOff, c = Devices.TurnOn;
+            try
+            {
+                Devices.IsOff = off.Contains; Devices.TurnOff = off.Add; Devices.TurnOn = off.Remove;
+                Check("devices: all of them can be turned off", Devices.Disable(all) == 3 && off.Count == 3);
+                Check("devices: turning off twice changes nothing", Devices.Disable(all) == 3 && off.Count == 3);
+                Devices.Recover();                                            // also what happens after a crash: only the note file is used
+                Check("devices: only what Straznik turned off comes back", off.SetEquals(new string[] { "mic-user-turned-off" }) && !File.Exists(Path.Combine(Store.Dir, "disabled-devices.txt")));
+                Devices.TurnOff = delegate { return false; };
+                Check("devices: a device that refuses is not on the list", Devices.Disable(new string[] { "cam" }) == 0 && !File.Exists(Path.Combine(Store.Dir, "disabled-devices.txt")));
+            }
+            finally { Devices.IsOff = a; Devices.TurnOff = b; Devices.TurnOn = c; }
+
+            Stopwatch w = Stopwatch.StartNew();
+            int r = Patience.Try(delegate { Thread.Sleep(1500); return 1; }, 7, 100);
+            Check("own safety: a file that never opens does not stop protection", r == 7 && w.ElapsedMilliseconds < 1000 && Patience.Stuck == 1);
+            Check("own safety: an error in a check gives the standard answer", Patience.Try(delegate { if (r > 0) throw new IOException(); return 1; }, 5, 1000) == 5);
+
+            string exe = Path.Combine(dir, "swap.exe"); File.WriteAllText(exe, "x");
+            ProgramFacts f = Facts.OfFile(exe); bool same = Facts.OfFile(exe) == f; f.CheckedAt = DateTime.UtcNow.AddMinutes(-6);
+            Check("own safety: what is known about a replaceable program expires", same && Facts.OfFile(exe) != f);
+
+            string line = Setup.CleanStart(@"C:\Program Files\Straznik\Straznik.exe", "--tray");
+            Check("own safety: the logon task clears variables that load foreign code", line.StartsWith("/d /c set \"COR_ENABLE_PROFILING=\" & ") && line.Contains("set \"COR_PROFILER=\"") && line.EndsWith("start \"\" \"C:\\Program Files\\Straznik\\Straznik.exe\" --tray"));
+
+            if (Single.Exists()) t.Info("another copy is running, so the false copy was not tested");
+            else using (Mutex fake = new Mutex(false, Single.Name)) Check("own safety: a program that pretends to be a running copy cannot keep Straznik from starting", !Single.Exists() && Single.Take(0));
+            Single.Release();
+            Check("own safety: services and ordinary programs are told apart", !Sys.IsService(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id)));
+        }
+
         private static void Language()
         {
             Dictionary<string, string> pl;
@@ -587,7 +622,7 @@ namespace Straznik
                 if (all || part == "relay") { any = true; Relay(t, dir, fake); }
                 if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
                 if (all || part == "health") { any = true; Health(t, dir, fake); }
-                if (all || part == "system") { any = true; FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
+                if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
                 if (all || part == "install") { any = true; Installing(t); }
                 if (!any) t.Check("unknown part: " + part, false);
             }
@@ -742,7 +777,15 @@ namespace Straznik
         private static void Installing(Checks t)
         {
             if (Setup.Installed) { t.Info("installation not tested: Straznik is already installed here"); return; }
+            Variables(t);
             Setup.Install();
+            System.Security.AccessControl.RawSecurityDescriptor sd = new System.Security.AccessControl.RawSecurityDescriptor(Setup.Rights("Straznik"));
+            bool onlyAdmins = true;
+            foreach (System.Security.AccessControl.CommonAce ace in sd.DiscretionaryAcl)
+                if (!ace.SecurityIdentifier.IsWellKnown(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid) && !ace.SecurityIdentifier.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid)
+                    && (ace.AccessMask & 0x500D0056) != 0) onlyAdmins = false;         // write, append, change attributes, delete, change rights, take over
+            t.Check("install: only administrators can change the logon task", onlyAdmins);
+            t.Info(Setup.Rights("Straznik"));
             bool file = Setup.Installed, task = Setup.HasTask(), ran = Setup.StartTask();
             bool up = Wait(delegate { return Process.GetProcessesByName("Straznik").Any(p => Setup.Exe.Equals(Sys.PathOf(p.Id), StringComparison.OrdinalIgnoreCase)); }, 10000);
             t.Check("install: files in Program Files and a logon task", file && task);
@@ -750,6 +793,50 @@ namespace Straznik
             if (up) { Thread.Sleep(5000); t.Info("decoy files placed: " + Decoys.Paths().Count(File.Exists) + " of " + Decoys.Paths().Count); }
             Setup.Remove();
             t.Check("uninstall: nothing is left behind", !Directory.Exists(Setup.Folder) && !Setup.HasTask() && !Decoys.Paths().Any(File.Exists));
+        }
+
+        // A program without administrator rights can set variables that make .NET load a foreign DLL (COR_PROFILER).
+        // First shows that they do reach a program started by an ordinary task, then that they do not reach ours.
+        private static void Variables(Checks t)
+        {
+            const string task = "StraznikTest"; string dir = Path.Combine(Sys.LongPath(Path.GetTempPath()), "straznik-variables-" + Guid.NewGuid().ToString("N"));
+            string from = Path.Combine(dir, "a.txt"), self = Process.GetCurrentProcess().MainModule.FileName; string[] names = { "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH" };
+            using (Microsoft.Win32.RegistryKey env = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Environment", true))
+            {
+                if (env == null || names.Any(n => env.GetValue(n) != null)) { t.Info("variables not tested: this account already uses them"); return; }
+                Directory.CreateDirectory(dir); File.WriteAllText(from, "x");
+                try
+                {
+                    env.SetValue(names[0], "1"); env.SetValue(names[1], "{7A9C1D40-52E1-4E0B-9C57-1B6E0A3D5F11}"); env.SetValue(names[2], Path.Combine(dir, "no-such-file.dll"));
+                    bool[] ran = new bool[2], loaded = new bool[2];
+                    for (int i = 0; i < 2; i++)
+                    {
+                        string beat = Path.Combine(dir, i.ToString()); int before = Attempts();
+                        Setup.Register(task, self, "--decoy \"" + from + "\" \"" + beat + "\" thief", dir, i == 1);
+                        Setup.Run(task);
+                        ran[i] = Wait(delegate { return File.Exists(beat + ".copy"); }, 10000);
+                        loaded[i] = i == 0 ? Wait(delegate { return Attempts() > before; }, 5000) : Wait(delegate { return Attempts() > before; }, 2000);
+                    }
+                    t.Info("ordinary task: started " + ran[0] + ", tried to load the foreign file " + loaded[0] + "; our task: started " + ran[1] + ", tried " + loaded[1]);
+                    t.Check("install: variables set by an ordinary program do not get into the administrator's copy", ran[1] && loaded[0] && !loaded[1]);
+                }
+                finally
+                {
+                    foreach (string n in names) env.DeleteValue(n, false);
+                    try { Setup.Delete(task); } catch (Exception) { }
+                    Directory.Delete(dir, true);
+                }
+            }
+        }
+
+        // .NET writes to the event log when it cannot load the file from COR_PROFILER_PATH.
+        private static int Attempts()
+        {
+            int n = 0;
+            using (EventLog l = new EventLog("Application"))
+                for (int i = l.Entries.Count - 1, k = 0; i >= 0 && k < 200; i--, k++)
+                    if (l.Entries[i].Source.StartsWith(".NET Runtime") && l.Entries[i].Message.IndexOf("7A9C1D40", StringComparison.OrdinalIgnoreCase) >= 0) n++;
+            return n;
         }
 
         private static void LiveView(Checks t)

@@ -63,6 +63,52 @@ namespace Straznik
             return d;
         }
 
+        [DllImport("advapi32.dll")]
+        private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll")]
+        private static extern bool GetTokenInformation(IntPtr token, int cls, out int value, int len, out int ret);
+
+        [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation")]
+        private static extern bool GetTokenData(IntPtr token, int cls, IntPtr data, int len, out int ret);
+
+        // Runs on one of the accounts Windows uses for services. A process that cannot even be asked is treated the same way.
+        public static bool IsService(int pid)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid), t;
+            if (h == IntPtr.Zero) return true;
+            try
+            {
+                if (!OpenProcessToken(h, 8, out t)) return true;
+                IntPtr b = Marshal.AllocHGlobal(256);
+                try
+                {
+                    int n;
+                    if (!GetTokenData(t, 1, b, 256, out n)) return true;
+                    SecurityIdentifier who = new SecurityIdentifier(Marshal.ReadIntPtr(b));
+                    return who.IsWellKnown(WellKnownSidType.LocalSystemSid) || who.IsWellKnown(WellKnownSidType.LocalServiceSid) || who.IsWellKnown(WellKnownSidType.NetworkServiceSid);
+                }
+                finally { Marshal.FreeHGlobal(b); CloseHandle(t); }
+            }
+            finally { CloseHandle(h); }
+        }
+
+        public static bool IsElevated(int pid)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid), t;
+            if (h == IntPtr.Zero) return false;
+            try
+            {
+                int v, n;
+                if (!OpenProcessToken(h, 8, out t)) return false;
+                try { return GetTokenInformation(t, 20, out v, 4, out n) && v != 0; } finally { CloseHandle(t); }
+            }
+            finally { CloseHandle(h); }
+        }
+
+        // Opens a file or an address with the user's normal rights. The full path matters: a program started by the bare name
+        // could be replaced by a file planted in the current folder.
+        public static void OpenAsUser(string what) { Process.Start(Path.Combine(WindowsDir, "explorer.exe"), "\"" + what + "\"").Dispose(); }
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern int GetLongPathNameW(string shortPath, StringBuilder longPath, int max);
 

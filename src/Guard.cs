@@ -171,6 +171,7 @@ namespace Straznik
 
     public sealed class ProgramFacts
     {
+        public DateTime CheckedAt;
         public string Path, File, Signature;
         public bool Signed, SafePlace, RiskyPlace, Script, Tool, Windows, Microsoft;
     }
