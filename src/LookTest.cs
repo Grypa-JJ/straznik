@@ -150,6 +150,7 @@ namespace Straznik
                 t.Check("window: the keyboard alone is enough to answer", !q.Visible && i.Frozen); q.Close();
             }
             RunPages(t);
+            string was = L.Current; try { Fits(t, "en"); Fits(t, "pl"); } finally { L.Load(was); }
             using (Form f = new Form())
             using (Duty d = new Duty(new Duty.Place[] { new Duty.Place("Apps", 0) }, delegate { return "Apps"; }, delegate { }, false))
             {
@@ -161,6 +162,42 @@ namespace Straznik
                 t.Info("the open window: " + cpu.ToString("0.0") + "% of one core, in front: " + (Form.ActiveForm == f) + ", memory " + Memory() + " MB");
                 t.Check("window: the cat costs next to nothing", cpu < 15);
             }
+        }
+
+        // Texts that did not get enough room, and texts below or beside the window. What can be scrolled to is not cut.
+        private static IEnumerable<string> Cut(System.Windows.UIElement root)
+        {
+            root.UpdateLayout(); System.Windows.Size all = root.RenderSize;
+            foreach (System.Windows.Controls.TextBlock x in Seen(root).OfType<System.Windows.Controls.TextBlock>().Where(b => b.IsVisible && b.Text.Length > 0))
+            {
+                System.Windows.DependencyObject up = x; while (up != null && up != root && !(up is System.Windows.Controls.ScrollContentPresenter)) up = System.Windows.Media.VisualTreeHelper.GetParent(up);
+                System.Windows.Rect at = x.TransformToAncestor(root).TransformBounds(new System.Windows.Rect(x.RenderSize));
+                if (System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(x) != null || at.Right > all.Width + 1 || up == root && at.Bottom > all.Height + 1) yield return x.Text.Substring(0, Math.Min(30, x.Text.Length));
+            }
+        }
+
+        private static void Fits(Checks t, string language)
+        {
+            L.Load(language); List<string> cut = new List<string>(); double scale; int seen = 0;
+            using (Form f = new Form())
+            using (MainForm m = new MainForm("--shot"))
+            {
+                using (System.Drawing.Graphics g = f.CreateGraphics()) scale = g.DpiX / 96;
+                ElementHost h = (ElementHost)m.Drawn.Host; h.Dock = DockStyle.Fill; f.Controls.Add(h); f.Show();
+                foreach (System.Drawing.Size size in new System.Drawing.Size[] { new System.Drawing.Size(1000, 660), new System.Drawing.Size(764, 501) })
+                {
+                    f.ClientSize = new System.Drawing.Size((int)(size.Width * scale), (int)(size.Height * scale));
+                    foreach (string name in MainForm.PageNames.Concat(new string[] { "off", "calm", "camera", "uses", "frozen" })) { m.Pretend(name); Pump(40); seen++; cut.AddRange(Cut(h.Child).Select(x => name + " " + size.Width + ": " + x)); }
+                }
+                Form welcome = m.WelcomeWindow(), week = m.ReviewWindow(new Dictionary<string, int> { { @"C:\Users\x\AppData\Local\Programs\backup\backup.exe", 4 } }), problem = m.ProblemWindow();
+                foreach (Form q in new Form[] { welcome, week, problem, m.Question(Ask(@"C:\x\Meeting.exe", true)), m.Question(Ask(@"C:\x\Meeting.exe", false)), m.Ask(MainForm.Thief()) })
+                {
+                    if (!q.Visible) q.Show(); Pump(80); int steps = q == welcome ? 3 : 1;
+                    for (int i = 0; i < steps; i++) { ElementHost e = q.Controls.OfType<ElementHost>().First(); seen++; cut.AddRange(Cut(e.Child).Select(x => q.Text + ": " + x)); if (i + 1 < steps) { Sheet.Press(q, L.T("Next")); Pump(80); } }
+                    q.Close();
+                }
+            }
+            t.Check("window: no text is cut off, " + language + ", " + seen + " pictures " + string.Join(" / ", cut.Take(12).ToArray()), cut.Count == 0 && seen == 34);
         }
 
         private static void RunPages(Checks t)
