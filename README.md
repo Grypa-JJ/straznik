@@ -139,7 +139,7 @@ The File protection tab also counts warnings, frozen programs and how often you 
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got up to 4 KB out, and simulated ransomware destroyed 6 to 8 of 300 files before it was stopped. Keep backups.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got up to 4 KB out, and simulated ransomware destroyed 6 to 10 of 300 files before it was stopped. Keep backups.
 - **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. The record is also kept where ordinary programs can change it, so malware written to fool Straznik could hide its use of the camera. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
 - It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed. [MEASUREMENTS.md](MEASUREMENTS.md) shows how it did with about 60 ordinary apps.

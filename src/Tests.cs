@@ -969,7 +969,7 @@ namespace Straznik
             {
                 Stopwatch quick = Stopwatch.StartNew(); ProgramFacts bare = Facts.Soon(tmp); long took = quick.ElapsedMilliseconds;
                 File.SetLastWriteTimeUtc(tmp, new DateTime(2020, 1, 1)); ProgramFacts held;
-                using (new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.None)) held = Facts.Soon(tmp);
+                using (Alone(tmp)) held = Facts.Soon(tmp);
                 Check("slow signature: a file without one is rated at once, also when it does not let itself be read", !bare.Signed && !bare.Pending && took < 300 && !held.Signed && !held.Pending);
             }
             finally { File.Delete(tmp); }
@@ -981,6 +981,12 @@ namespace Straznik
             int asked = 0;
             List<Incident> a = Play(plain, false, null, delegate(GuardEngine e) { e.IsBroken = delegate { asked++; return true; }; for (int i = 0; i < 4; i++) e.Change(7, Home + @"Documents\f" + i + ".docx", T0.AddSeconds(i * 0.01)); });
             Check("ransomware: caught at the fourth file, without waiting for the next look", Top(a) == Risk.Block && a[0].Broken >= 3 && a[0].Changed.Count == 4);
+        }
+
+        // Opens a file so that nobody else can. The previous check of its signature, or the antivirus, may still be reading it.
+        private static FileStream Alone(string f)
+        {
+            for (int i = 0; ; i++) try { return new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None); } catch (IOException) { if (i == 100) throw; Thread.Sleep(50); }
         }
 
         private static void Freezing(string dir)
