@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 
 namespace Straznik
 {
@@ -78,7 +77,7 @@ namespace Straznik
             t.Check("lure: a text made to take forever does not", w.ElapsedMilliseconds < 5000); t.Info("judging 304 strange texts took " + w.ElapsedMilliseconds + " ms");
 
             string text = Spell("{P} -w {H} -c \"{R} {U} | {X}\" # I am not a {O}"), full = "\"C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\PowerShell.exe\"" + text.Substring(10);
-            t.Check("lure: the running program is recognised, also when the Run window cut it off", Lure.Same(full, text) && Lure.Same(full.Substring(0, full.Length - 12), text) && Lure.Same("cmd.exe  /c dir " + Path.GetTempPath(), "cmd /c dir %TEMP%\\"));
+            t.Check("lure: the running program is recognised, also when the Run window cut it off", Lure.Same(full, text) && Lure.Same(full.Substring(0, full.Length - 12), text) && Lure.Same("cmd.exe  /c dir " + Environment.ExpandEnvironmentVariables("%TEMP%\\"), "cmd /c dir %TEMP%\\"));
             t.Check("lure: another program is not taken for it", !Lure.Same("cmd.exe /c dir", text) && !Lure.Same("\"C:\\x\\cmd.exe\" ", "cmd") && !Lure.Same(full, "cmd /c dir") && !Lure.Same(null, null));
             string run = @"C:\Windows\explorer.exe", terminal = @"C:\x\WindowsTerminal.exe";
             t.Check("lure: the place decides", Lure.React(1, Lure.Of(run, "#32770")) == 2 && Lure.React(1, Lure.Of(terminal, "x")) == 1 && Lure.React(2, Lure.Of(terminal, "x")) == 2 && Lure.React(2, Lure.Of(run, "CabinetWClass")) == 2

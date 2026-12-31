@@ -76,4 +76,6 @@ A page that copies a harmless command made to look like a trick, opened in Edge,
 | Processor after such a command was copied, for at most 10 minutes | 0 to 1.6% of one core |
 | Tricks, instructions of ordinary installers and other texts told apart in the test | 75 of 75 |
 
+The same test with an imitation of a browser runs on every change on Windows Server 2022 and 2025. On Windows 11 with an ARM processor every check of the protection passed too, but the command did not run there without Straznik either, so that result proves less.
+
 The texts are examples written for the test, not a sample of real attacks, so this does not say how many real ones are missed.
