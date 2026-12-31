@@ -167,7 +167,7 @@ Uninstall it in Straznik's settings or in the Windows list of apps. That removes
 
 ## Build and run
 
-You need 64-bit Windows 10 or 11. The build uses the C# compiler that ships with Windows and downloads nothing.
+You need 64-bit Windows 10 or 11. The tests run on Windows Server 2022 and 2025 and on Windows 11 with an ARM processor. Nobody has reported from Windows 10 yet. The build uses the C# compiler that ships with Windows and downloads nothing.
 
 ```powershell
 git clone https://github.com/Grypa-JJ/straznik.git

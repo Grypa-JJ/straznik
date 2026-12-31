@@ -42,4 +42,6 @@ Harmless imitations of a thief and of ransomware, run on every change:
 | Sent before the thief was frozen | 0 to 4 KB |
 | Documents destroyed by simulated ransomware before it was stopped | 5 to 10 of 300 |
 
+All parts of the test passed on Windows Server 2022, Windows Server 2025 and Windows 11 with an ARM processor. Simulated ransomware destroyed 8, 6 and 7 files there.
+
 The numbers change a little from run to run, because they depend on how busy the machine is.

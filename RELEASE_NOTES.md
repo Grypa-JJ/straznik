@@ -7,6 +7,7 @@
 - **Works with Microsoft Defender:** checks a suspicious program, shows the state of Windows protection and turns on what is off, one setting at a time.
 - **Reports in plain words,** with facts and guesses kept apart, and a copy without names that you can share.
 - More tricks of thieves are closed, among them archives, slow reading, hidden browsers and restarting a program or a script. [THREAT_MODEL.md](THREAT_MODEL.md) lists them, with the ones that still work.
+- **Safer itself:** loads libraries only from Windows folders, keeps your history away from other users of the computer and survives damaged files.
 
 **Not verified yet:** the camera and microphone lock was tested with simulated devices only. Please report how it works on your computer.
 
