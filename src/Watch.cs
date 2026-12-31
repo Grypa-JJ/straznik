@@ -239,7 +239,7 @@ namespace Straznik
                 if (h[5] == "frozen") t.Frozen++; else if (h[5] == "would freeze") t.Would++; else t.Warnings++;
             foreach (string[] d in Read(Decisions, 3).Where(x => At(x[0]) >= since))
                 if (d[2] == "undone") t.Undone++; else if (d[2] == "ended") t.Ended++;
-            t.Hours = Read(Time, 2).Where(x => At(x[0]) >= since).Sum(x => { int m; return int.TryParse(x[1], out m) ? m : 0; }) / 60;
+            t.Hours = Read(Time, 2).Where(x => At(x[0]) >= since).Sum(x => { int m; return int.TryParse(x[1], out m) ? Math.Max(0, Math.Min(m, 15)) : 0; }) / 60;
             return t;
         }
     }

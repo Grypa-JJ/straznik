@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 [assembly: AssemblyTitle("Straznik")]
 [assembly: AssemblyProduct("Straznik")]
 [assembly: AssemblyVersion("0.4.0.0")]
@@ -16,9 +17,14 @@ namespace Straznik
 {
     internal static class Program
     {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool SetDefaultDllDirectories(uint flags);
+
         [STAThread]
         private static int Main(string[] args)
         {
+            // Take DLLs only from Windows. Otherwise one left next to Straznik in Downloads would run together with it, during the installation with administrator rights.
+            SetDefaultDllDirectories(0x800);
             // Without this .NET refuses paths longer than 260 characters, and a thief could live there.
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             string mode = args.Length > 0 ? args[0] : "";
@@ -29,7 +35,7 @@ namespace Straznik
                 case "--admintest": return AdminTest.Run(Opt(args, "--out"), Opt(args, "--part"));
                 case "--decoy": return Decoy.Run(args);
                 case "--record": { int n; return Recorder.Run(Opt(args, "--out"), Opt(args, "--stop"), int.TryParse(Opt(args, "--seconds"), out n) ? n : 3600); }
-                case "--install": return InstallMode();
+                case "--install": return InstallMode(args.Length > 1 ? args[1] : null);
                 case "--uninstall": return UninstallMode(args.Contains("--quiet"));
                 case "--fw-block":
                 case "--fw-unblock": return FirewallMode(mode, args);
@@ -72,9 +78,20 @@ namespace Straznik
             return false;
         }
 
-        public static int InstallMode()
+        // account: who asked. Windows can run this as somebody else, when a password of an administrator was given.
+        // Protection would then start only when that other person signs in, and nobody would notice.
+        public static int InstallMode(string account)
         {
-            try { Setup.Install(); return 0; }
+            try
+            {
+                if (account != null && account != Setup.Me)
+                {
+                    L.LoadSaved();
+                    MessageBox.Show(L.F("Straznik protects the account it is installed from, and that account needs administrator rights. You confirmed with another account ({0}), so nothing was installed.", Environment.UserName), "Straznik", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 4;
+                }
+                Setup.Install(); return 0;
+            }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Straznik", MessageBoxButtons.OK, MessageBoxIcon.Error); return 3; }
         }
 
@@ -87,6 +104,7 @@ namespace Straznik
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
                 if (!Sys.IsAdmin())
                 {
+                    if (!Setup.SafeToElevate()) return 1;
                     System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, "--uninstall --quiet"); si.UseShellExecute = true; si.Verb = "runas";
                     System.Diagnostics.Process.Start(si).Dispose();
                     return 0;

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using Microsoft.Win32;
@@ -71,7 +72,8 @@ namespace Straznik
             for (int i = 0; ; i++)
                 try { File.Copy(Self, Exe, true); break; } catch (IOException) { if (i == 10) throw; Thread.Sleep(300); }
             string to = Path.Combine(Folder, "data");
-            if (!Directory.Exists(to) && Directory.Exists(Store.Dir)) CopyData(Store.Dir, to);
+            bool first = !Directory.Exists(to); Directory.CreateDirectory(to); OnlyFor(to, WindowsIdentity.GetCurrent().User);
+            if (first && Directory.Exists(Store.Dir)) CopyData(Store.Dir, to);
 
             Register(Task, Exe, "--tray", Folder, true);
 
@@ -87,17 +89,52 @@ namespace Straznik
             }
         }
 
-        private static void CopyData(string from, string to)
+        // What your programs did is nobody else's business, and Program Files can be read by every user of the computer.
+        public static void OnlyFor(string dir, SecurityIdentifier user)
         {
+            DirectorySecurity s = new DirectorySecurity(); s.SetAccessRuleProtection(true, false);
+            InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            foreach (WellKnownSidType w in new WellKnownSidType[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
+                s.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(w, null), FileSystemRights.FullControl, all, PropagationFlags.None, AccessControlType.Allow));
+            s.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.ReadAndExecute, all, PropagationFlags.None, AccessControlType.Allow));
+            Directory.SetAccessControl(dir, s);
+        }
+
+        // Runs with administrator rights on a folder that any of your programs can change: a link could point to files you have no right to read.
+        public static void CopyData(string from, string to)
+        {
+            if ((File.GetAttributes(from) & FileAttributes.ReparsePoint) != 0) return;
             Directory.CreateDirectory(to);
-            foreach (string f in Directory.GetFiles(from)) if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+            foreach (string f in Directory.GetFiles(from).Where(x => x.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase) || x.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))) if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
         }
 
         // Windows gives a task the user's own environment variables, which any program of that user can set. With some of them
         // (COR_PROFILER) .NET loads a foreign DLL into the program it starts, and here that program has administrator rights.
         // So the task goes through cmd.exe, which is not a .NET program and can clear them first. /d skips the user's AutoRun command.
         private static readonly string[] Unsafe = { "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH", "COR_PROFILER_PATH_32", "COR_PROFILER_PATH_64",
-            "APPDOMAIN_MANAGER_ASM", "APPDOMAIN_MANAGER_TYPE", "COMPLUS_Version", "COMPLUS_InstallRoot", "DEVPATH" };
+            "APPDOMAIN_MANAGER_ASM", "APPDOMAIN_MANAGER_TYPE", "COMPLUS_Version", "COMPLUS_InstallRoot", "COMPLUS_ApplicationMigrationRuntimeActivationConfigPath", "DEVPATH" };
+
+        // One of these variables set for the user's account, or null. Windows gives them also to programs started with administrator rights.
+        public static string Planted(RegistryKey variables) { return variables == null ? null : variables.GetValueNames().FirstOrDefault(n => Unsafe.Contains(n, StringComparer.OrdinalIgnoreCase)); }
+
+        // Why Straznik should not be started with administrator rights now, or null. A .config file next to a program can do the same as the variables.
+        public static string Danger(string exe, params RegistryKey[] variables)
+        {
+            string bad = variables.Select(k => Planted(k)).FirstOrDefault(n => n != null);
+            if (bad != null) return L.F("The variable {0} is set for your Windows account. It could make Windows load a foreign file into Straznik with administrator rights, so nothing was started. If you did not set it yourself, check the computer with your antivirus.", bad);
+            return File.Exists(exe + ".config") ? L.F("The file {0} lies next to Straznik, but it does not belong to it. It could make Windows load a foreign file into Straznik with administrator rights, so nothing was started. Move Straznik to an empty folder and try again.", exe + ".config") : null;
+        }
+
+        // Ask before every request for administrator rights.
+        public static bool SafeToElevate()
+        {
+            string why;
+            using (RegistryKey a = Registry.CurrentUser.OpenSubKey("Environment"), b = Registry.CurrentUser.OpenSubKey("Volatile Environment")) why = Danger(Self, a, b);
+            if (why != null) System.Windows.Forms.MessageBox.Show(why, "Straznik", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
+            return why == null;
+        }
+
+        public static string Me { get { return WindowsIdentity.GetCurrent().User.Value; } }
 
         public static string CleanStart(string exe, string args)
         {

@@ -352,15 +352,17 @@ namespace Straznik
             if (h.Length < 5) return null;
             ScanResult r = new ScanResult();
             r.Key = h[0]; r.Name = h[1]; r.Root = h[2];
-            r.When = DateTime.Parse(h[3], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-            r.Level = (Level)int.Parse(h[4], CultureInfo.InvariantCulture);
+            int level;                                          // a damaged file is the same as none: the next scan writes a new one
+            if (!DateTime.TryParse(h[3], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out r.When) || !int.TryParse(h[4], out level) || !Enum.IsDefined(typeof(Level), level)) return null;
+            r.Level = (Level)level;
             char[] bar = { '|' };
             for (int i = 1; i < lines.Length; i++)
             {
                 string[] c = lines[i].Split('\t');
                 if (c.Length < 5) continue;
                 FileInfoHit f = new FileInfoHit();
-                f.Rel = c[0]; f.Size = long.Parse(c[1], CultureInfo.InvariantCulture); f.Sha = c[2];
+                f.Rel = c[0]; f.Sha = c[2];
+                if (!long.TryParse(c[1], out f.Size)) return null;
                 f.Hits.AddRange(c[3].Split(bar, StringSplitOptions.RemoveEmptyEntries));
                 f.Opaque.AddRange(c[4].Split(bar, StringSplitOptions.RemoveEmptyEntries));
                 r.Files.Add(f);

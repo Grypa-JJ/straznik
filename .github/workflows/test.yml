@@ -8,13 +8,22 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.part }}
-    runs-on: windows-latest
+    name: ${{ matrix.part }}${{ matrix.os != 'windows-latest' && format(' ({0})', matrix.os) || '' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest]
         part: [selftest, guard, relay, archive, browser, ransomware, health, system, install, defender]
+        # The parts that depend most on Windows itself, on an older version and on a computer with an ARM processor.
+        include:
+          - { os: windows-2022, part: selftest }
+          - { os: windows-2022, part: guard }
+          - { os: windows-2022, part: install }
+          - { os: windows-11-arm, part: selftest }
+          - { os: windows-11-arm, part: guard }
+          - { os: windows-11-arm, part: ransomware }
     steps:
       - uses: actions/checkout@v4
       - name: Texts

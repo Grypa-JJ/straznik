@@ -34,6 +34,7 @@ namespace Straznik
         {
             if (a.Length < 4) return 3;
             string file = a[1], beat = a[2], mode = a[3];
+            if (mode == "dll") return LoadLibraryW(Path.GetFileName(file)) == IntPtr.Zero && LoadLibraryW(file) != IntPtr.Zero ? 7 : 8;     // 7: not found by name, although it is there and works
             if (mode == "read") File.ReadAllBytes(file);
             else if (mode == "copy" || mode == "thief") File.Copy(file, beat + ".copy", true);
             else if (mode == "tool") Tool("esentutl.exe", "/y \"" + file + "\" /d \"" + beat + ".copy\" /o");
@@ -53,6 +54,9 @@ namespace Straznik
                 }
             return 0;
         }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern IntPtr LoadLibraryW(string name);
 
         private static void Tool(string exe, string args)
         {
@@ -122,7 +126,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); FarAway(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally
             {
@@ -735,6 +739,34 @@ namespace Straznik
             string line = Setup.CleanStart(@"C:\Program Files\Straznik\Straznik.exe", "--tray");
             Check("own safety: the logon task clears variables that load foreign code", line.StartsWith("/d /c set \"COR_ENABLE_PROFILING=\" & ") && line.Contains("set \"COR_PROFILER=\"") && line.EndsWith("start \"\" \"C:\\Program Files\\Straznik\\Straznik.exe\" --tray"));
 
+            const string vars = @"Software\StraznikTest\Environment"; string clean = Path.Combine(dir, "clean.exe");
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(vars))
+                {
+                    k.SetValue("TEMP", "x"); bool quiet = Setup.Danger(clean, null, k) == null;
+                    k.SetValue("cor_profiler", "{1}"); bool seen = Setup.Danger(clean, null, k) != null; k.DeleteValue("cor_profiler");
+                    File.WriteAllText(clean + ".config", "x"); bool file = Setup.Danger(clean, null, k) != null;
+                    Check("own safety: no request for administrator rights when a foreign file could come along", quiet && seen && file);
+                }
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\StraznikTest", false); }
+
+            string copy = Path.Combine(dir, "downloads.exe"), planted = Path.Combine(dir, "straznik-planted.dll");
+            File.Copy(Process.GetCurrentProcess().MainModule.FileName, copy); File.Copy(Path.Combine(Environment.SystemDirectory, "msimg32.dll"), planted);
+            using (Process p = Decoy.Start(copy, planted, Path.Combine(dir, "planted.txt"), "dll"))
+                Check("own safety: a DLL left next to Straznik is not loaded", p.WaitForExit(15000) && p.ExitCode == 7);
+
+            string from = Path.Combine(dir, "old-data"), to = Path.Combine(dir, "new-data"); Directory.CreateDirectory(from);
+            foreach (string n in new string[] { "events.tsv", "language.txt", "strange.dll" }) File.WriteAllText(Path.Combine(from, n), "x");
+            Directory.CreateDirectory(to); Setup.CopyData(from, to);
+            Check("own safety: the installation takes over only the files Straznik makes", Directory.GetFiles(to).Length == 2 && !File.Exists(Path.Combine(to, "strange.dll")));
+            Setup.OnlyFor(to, System.Security.Principal.WindowsIdentity.GetCurrent().User);
+            System.Security.AccessControl.AuthorizationRuleCollection rules = File.GetAccessControl(Path.Combine(to, "events.tsv")).GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+            string[] who = rules.Cast<System.Security.AccessControl.FileSystemAccessRule>().Select(x => x.IdentityReference.Value).OrderBy(x => x).ToArray();
+            Check("own safety: other users of the computer cannot read your history", who.SequenceEqual(new string[] { "S-1-5-18", "S-1-5-32-544", Setup.Me }.OrderBy(x => x)));
+            System.Security.AccessControl.DirectorySecurity open = new System.Security.AccessControl.DirectorySecurity(); open.SetAccessRuleProtection(false, false); Directory.SetAccessControl(to, open);    // so that the test can clean up
+
             if (Single.Exists()) t.Info("another copy is running, so the false copy was not tested");
             else using (Mutex fake = new Mutex(false, Single.Name)) Check("own safety: a program that pretends to be a running copy cannot keep Straznik from starting", !Single.Exists() && Single.Take(0));
             Single.Release();
@@ -794,6 +826,102 @@ namespace Straznik
             byte[] dns = Join(Z("example.com"), new byte[16], Z("type:  5 a.example.net;::ffff:203.0.113.5;2001:db8::1;")); string host; List<string> ips;
             fixed (byte* d = dns) ips = GuardSession.ParseDns(3008, d, dns.Length, out host);
             Check("events: site names (" + string.Join(", ", ips.ToArray()) + ")", host == "example.com" && ips.SequenceEqual(new string[] { "203.0.113.5", "2001:db8::1" }));
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr VirtualAlloc(IntPtr at, IntPtr size, uint type, uint protect);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool VirtualProtect(IntPtr at, IntPtr size, uint protect, out uint old);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool VirtualFree(IntPtr at, IntPtr size, uint type);
+
+        // Some events can be written by any program, and reading one byte too far would close Straznik. So the parsers get rubbish that ends
+        // right before a page of memory nobody may read.
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions]
+        private static unsafe void Rubbish()
+        {
+            const int page = 4096; uint old; int wrong = 0, read = 0; string first = null;
+            IntPtr m = VirtualAlloc(IntPtr.Zero, new IntPtr(2 * page), 0x3000, 4);
+            if (m == IntPtr.Zero || !VirtualProtect(m + page, new IntPtr(page), 1, out old)) { Check("rubbish: no memory for the test", false); return; }
+            try
+            {
+                byte* end = (byte*)m + page; bool guarded = false;
+                try { read += *end; } catch (AccessViolationException) { guarded = true; }
+                Check("rubbish: the test notices a read that goes too far", guarded);
+                Random rnd = new Random(7); byte[][] good = Samples();
+                for (int i = 0; i < 60000; i++)
+                {
+                    byte[] b = (byte[])good[i % good.Length].Clone(); int kind = i / good.Length % 4;
+                    if (kind == 0) b = Random(rnd.Next(300), i);
+                    else if (kind == 1) for (int k = rnd.Next(1, 6); k > 0; k--) b[rnd.Next(b.Length)] = (byte)rnd.Next(256);
+                    int len = kind == 3 ? b.Length : rnd.Next(b.Length + 1); byte* d = end - len;
+                    if (kind == 3) for (int k = rnd.Next(1, 4); k > 0; k--) b[rnd.Next(b.Length)] = (byte)(rnd.Next(2) * 255);
+                    for (int k = 0; k < len; k++) d[k] = b[k];
+                    for (int what = 0; what < 9; what++)
+                        try
+                        {
+                            long o; int x, y; string s;
+                            if (what == 0) GuardSession.ParseCreate(rnd.Next(3), d, len, out o, out s);
+                            else if (what == 1) GuardSession.ParseRead(rnd.Next(3), d, len, out o);
+                            else if (what == 2) GuardSession.ParsePath(rnd.Next(3), d, len, out o, out s);
+                            else if (what == 3) GuardSession.ParseStart(rnd.Next(6), d, len, out x, out y, out s);
+                            else if (what == 4) GuardSession.ParseDns(3008, d, len, out s);
+                            else if (what == 5) GuardSession.ParseSend(10, d, len, out x, out y, out s);
+                            else if (what == 6) GuardSession.ParseSend(58, d, len, out x, out y, out s);
+                            else if (what == 7) LiveSession.Parse(LiveSession.RegistryProvider, 7, 0, 1, d, len);
+                            else LiveSession.Parse(LiveSession.WmiProvider, 11, 0, 1, d, len);
+                            read++;
+                        }
+                        catch (Exception ex) { wrong++; if (first == null) first = "parser " + what + ", " + len + " bytes: " + ex.GetType().Name; }
+                }
+            }
+            finally { VirtualFree(m, IntPtr.Zero, 0x8000); }
+            Check("rubbish: damaged events are read " + read + " times without an error" + (first == null ? "" : " (wrong: " + wrong + ", " + first + ")"), wrong == 0);
+        }
+
+        private static byte[][] Samples()
+        {
+            byte[] tail = Join(new byte[] { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x20, 0, 0 }, Z(@"\Device\x\a.exe")), v4 = Join(BitConverter.GetBytes(9), BitConverter.GetBytes(1400), new byte[] { 203, 0, 113, 5 }, new byte[60]);
+            return new byte[][] { Join(new byte[32], Z(@"\Device\x\Login Data")), Join(new byte[44], Z(@"\Device\x\a.docx")), Join(BitConverter.GetBytes(5), new byte[16], BitConverter.GetBytes(4), new byte[24], tail), v4,
+                Join(Z("example.com"), new byte[16], Z("type:  5 a.example.net;::ffff:203.0.113.5;2001:db8::1;")), Join(new byte[20], Z(@"\REGISTRY\MACHINE"), Z("MachineGuid"), new byte[8]),
+                Join(Z("{1}"), new byte[8], Z("Start IWbemServices::ExecQuery - select * from Win32_BIOS"), Z("PC"), Z("PC"), Z("me"), BitConverter.GetBytes(77), new byte[8]) };
+        }
+
+        // The files Straznik keeps between starts. Next to a copy that was not installed any program can change them.
+        private static void Damaged(string dir)
+        {
+            string was = Store.Dir, lang = L.Current, d = Path.Combine(dir, "damaged"), key = "damaged-app", first = null; int wrong = 0;
+            try
+            {
+                Store.Dir = d; Directory.CreateDirectory(d);
+                ScanResult r = new ScanResult(); r.Key = key; r.Name = "App"; r.Root = @"C:\App"; r.When = DateTime.Now;
+                FileInfoHit h = new FileInfoHit(); h.Rel = "a.js"; h.Size = 5; h.Sha = "00"; h.Hits.Add("MachineGuid"); r.Files.Add(h);
+                Store.Save(r); Check("damaged files: a good one is read", Store.Load(key) != null && Store.Load(key).Files.Count == 1);
+                string scan = Directory.GetFiles(d).Single(), now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); byte[] good = File.ReadAllBytes(scan);
+                Dictionary<string, byte[]> files = new Dictionary<string, byte[]>();
+                files[scan] = good;
+                files[Path.Combine(d, "events.tsv")] = Encoding.UTF8.GetBytes(now + "\tC:\\x\\a.exe\t2\t90\tRead passwords\tfrozen\tC:\\x\\r.html\r\n" + now + "\tC:\\x\\a.exe\t2\t90\tRead passwords\twould freeze\t\r\n");
+                files[Path.Combine(d, "activity.tsv")] = Encoding.UTF8.GetBytes("C:\\x\\a.exe\tRpasswords\t5\t" + now + "\t" + now + "\r\n");
+                files[Path.Combine(d, "decisions.tsv")] = Encoding.UTF8.GetBytes(now + "\tC:\\x\\a.exe\tterminated\r\n");
+                files[Path.Combine(d, "protection-time.tsv")] = Encoding.UTF8.GetBytes(now + "\t30\r\n");
+                files[Path.Combine(d, "autostart.txt")] = Encoding.UTF8.GetBytes("startup entry|a|C:\\x\\a.exe\r\n");
+                files[Path.Combine(d, "language.txt")] = Encoding.UTF8.GetBytes("pl"); files[Path.Combine(d, "version-reminder.txt")] = Encoding.UTF8.GetBytes("1");
+                Random rnd = new Random(11);
+                for (int i = 0; i < 400; i++)
+                {
+                    foreach (KeyValuePair<string, byte[]> f in files)
+                    {
+                        byte[] b = (byte[])f.Value.Clone();
+                        if (i % 3 == 0) b = Random(rnd.Next(200), i); else for (int k = rnd.Next(1, 8); k > 0; k--) b[rnd.Next(b.Length)] = i % 3 == 1 ? (byte)rnd.Next(256) : (byte)"\t\n|<\"9-"[rnd.Next(7)];
+                        File.WriteAllBytes(f.Key, b);
+                    }
+                    foreach (Action a in new Action[] { delegate { Store.Load(key); }, delegate { foreach (string[] x in History.Last(100)) History.Parse(x); }, delegate { History.WouldFreeze(DateTime.MinValue); },
+                        delegate { History.Count(DateTime.MinValue); }, delegate { new Activity().Load(); }, delegate { Autostart.Added(new List<string> { "x" }, false); }, delegate { L.LoadSaved(); } })
+                        try { a(); } catch (Exception ex) { wrong++; if (first == null) first = ex.GetType().Name + " " + ex.StackTrace.Split('\n')[0].Trim(); }
+                }
+            }
+            finally { Store.Dir = was; L.Load(lang); }
+            Check("damaged files: none of 400 rounds stops Straznik" + (first == null ? "" : " (wrong: " + wrong + ", " + first + ")"), wrong == 0);
         }
 
         private static void Reporting()
@@ -1373,6 +1501,8 @@ namespace Straznik
                     && (ace.AccessMask & 0x500D0056) != 0) onlyAdmins = false;         // write, append, change attributes, delete, change rights, take over
             t.Check("install: only administrators can change the logon task", onlyAdmins);
             t.Info(Setup.Rights("Straznik"));
+            t.Check("install: other users of the computer cannot read your history", !File.GetAccessControl(Path.Combine(Setup.Folder, "data")).GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<System.Security.AccessControl.FileSystemAccessRule>().Any(x => x.IdentityReference.Value == "S-1-5-32-545" || x.IdentityReference.Value == "S-1-5-11" || x.IdentityReference.Value == "S-1-1-0"));
             bool file = Setup.Installed, task = Setup.HasTask(), ran = Setup.StartTask();
             bool up = Wait(delegate { return Process.GetProcessesByName("Straznik").Any(p => Setup.Exe.Equals(Sys.PathOf(p.Id), StringComparison.OrdinalIgnoreCase)); }, 10000);
             t.Check("install: files in Program Files and a logon task", file && task);

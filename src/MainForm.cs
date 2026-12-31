@@ -553,8 +553,8 @@ namespace Straznik
         {
             if (MessageBox.Show(this, L.F("Install Straznik in {0} and start it with Windows?\n\nIt will run with administrator rights in the notification area and turn file protection on by itself.", Straznik.Setup.Folder), "Straznik",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            int rc = admin ? Program.InstallMode() : Elevate("--install", true);
-            if (rc != 0) { status.Text = L.T(rc == -1 ? "Cancelled, nothing was changed." : "The installation failed."); return; }
+            int rc = admin ? Program.InstallMode(null) : Elevate("--install " + Straznik.Setup.Me, true);
+            if (rc != 0) { status.Text = L.T(rc == -1 || rc == 4 ? "Cancelled, nothing was changed." : "The installation failed."); return; }
             Single.Release();
             Straznik.Setup.StartTask();
             Close();
@@ -1104,6 +1104,7 @@ namespace Straznik
         // Returns the exit code, or -1 when the user declined administrator rights.
         private static int Elevate(string args, bool wait)
         {
+            if (!Straznik.Setup.SafeToElevate()) return -1;
             ProcessStartInfo si = new ProcessStartInfo(Application.ExecutablePath, args);
             si.UseShellExecute = true; si.Verb = "runas";
             try
@@ -1140,13 +1141,14 @@ namespace Straznik
 
         private void LoadWatched()
         {
-            if (File.Exists(WatchFile)) foreach (string s in File.ReadAllLines(WatchFile, Encoding.UTF8)) if (s.Length > 0) watched.Add(s);
+            try { if (File.Exists(WatchFile)) foreach (string s in File.ReadAllLines(WatchFile, Encoding.UTF8)) if (s.Length > 0) watched.Add(s); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
         private void SaveWatched()
         {
-            Directory.CreateDirectory(Store.Dir);
-            File.WriteAllLines(WatchFile, watched.ToArray(), Encoding.UTF8);
+            try { Directory.CreateDirectory(Store.Dir); File.WriteAllLines(WatchFile, watched.ToArray(), Encoding.UTF8); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 }

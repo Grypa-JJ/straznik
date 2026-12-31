@@ -44,9 +44,15 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Replace the program file, settings or reports | The installed copy lives in Program Files, settings in HKLM. Only administrators can write there. A copy that was not installed has no such protection. |
 | Change the logon task | Only administrators can change it. Tested. |
 | Set variables that make .NET load a foreign DLL into the administrator's copy (`COR_PROFILER`) | The task clears them before Straznik starts. Tested, together with proof that the attack works on an ordinary task. |
+| Set such variables before the installation, or leave a `.config` file next to Straznik | Straznik does not ask for administrator rights then, and says why. Tested. It cannot help when you start it with *Run as administrator* yourself. |
+| Leave a DLL next to Straznik in Downloads, to have it loaded | DLLs are taken only from Windows folders. Tested. |
+| Put a link among the files that the installation takes over | Links and foreign files are skipped. |
+| Read your history from another account on the computer | Only you and administrators can read it in the installed copy. Tested. |
 | Pretend that Straznik is already running, so that it does not start | A real running copy is required, not just its name. Tested. |
 | Write a false record of camera use to get a service frozen | Services and parts of Windows are never frozen for that. |
-| Damage the history so that Straznik crashes on start | Damaged lines are skipped. Tested. |
+| Damage the files of Straznik so that it crashes on start | Damaged data is skipped. Tested with hundreds of damaged files. |
+| Send damaged Windows events, so that Straznik crashes | Tested with 60,000 damaged events: nothing outside the event is ever read. |
+| Send false events about site names, so that the report shows a harmless one | Works, but the real address stands next to the name, and names never lower the rating. |
 | Start a script with a command line made to break Straznik | A path that cannot exist is ignored. Tested. |
 | Point the history at a program instead of a report | Only `.html` files are opened, with your normal rights. |
 | Stop the Windows event session (needs administrator rights) | Noticed within seconds and restarted. Tested. |
