@@ -71,8 +71,10 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 | Starts a browser under remote control on your real profile | +60 |
 | Turns three or more documents into unreadable, encrypted data | +60 |
 | Changes 40 or more documents or photos within a minute | +30 |
-| Sends data after reading a secret | +20 |
+| Sends data after reading a secret or picking up such an archive | +20 |
 | Reads 40 or more documents or photos within a minute | +30 |
+| Reads 200 or more documents or photos within an hour | +20 |
+| Picks up an archive that another program made from many documents | +25 |
 | Sends enough data to contain the documents it read | +25 |
 | A sample of those files contains ID, card or account numbers, keys or passwords | +30 |
 | Has no valid digital signature | +20 |
@@ -87,7 +89,16 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 - Interpreters can be allowed once, but never trusted for good, because any script could then use that trust.
 - If Windows stops delivering events, Straznik notices within seconds, tells you and starts again.
 - Samples are checked on your computer. Reports say *what kind* of data was found and never include the data itself.
-- Automatic freezing can be turned off, which leaves warnings and reports.
+- A browser without a window counts for the program that started it, so it cannot be used to send data on the quiet.
+- You can choose to be only warned, to have high-risk programs frozen, or to observe first.
+
+### The first week
+
+At first Straznik only observes. It freezes at once what can hardly be a mistake: programs that encrypt your documents or open a decoy file, unknown programs from Downloads or a temporary folder that take passwords, keys or wallets, and scripts that take browser passwords or wallets. Everything else it only reports, and notes what it would have frozen.
+
+After seven days it shows you that list. You tick the programs you know and choose whether it should freeze from then on, observe for another week or only warn.
+
+The File protection tab also counts warnings, frozen programs and how often you undid a freeze, so you can see how often Straznik is wrong. These numbers stay on your computer.
 
 ## What it cannot do
 
@@ -102,6 +113,8 @@ Each reason adds points. A warning appears from 50 points, and the program is fr
 - Protection against attacks on Straznik itself works only in the installed copy. A copy started from Downloads or another ordinary folder can be replaced by any of your programs.
 - It is not an antivirus. Keep yours on.
 
+[THREAT_MODEL.md](THREAT_MODEL.md) lists the tricks we know, including the ones that still work.
+
 ## Install
 
 Download `Straznik.exe` from [Releases](https://github.com/Grypa-JJ/straznik/releases), start it and choose **Settings > Install and start with Windows**. Your account needs administrator rights. You can also just run the file without installing it.
@@ -113,8 +126,6 @@ gh attestation verify Straznik.exe --repo Grypa-JJ/straznik
 ```
 
 Uninstall it in Straznik's settings or in the Windows list of apps. That removes the program, its settings, reports, decoy files and firewall rules.
-
-**First days:** consider turning off "Freeze high-risk programs automatically" for a day or two, to see whether it complains about programs you use.
 
 ## Build and run
 
@@ -141,7 +152,7 @@ Scan from the command line (exit code: 0 green, 1 yellow, 2 red, 3 error):
 .\Straznik.exe --admintest --part ransomware --out ransomware.txt
 ```
 
-`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, ransomware, health, system or install. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
+`--selftest` needs no special rights. `--admintest` must run as administrator: harmless decoys read a fake password file directly, through a copy, through a Windows tool and through a second program, pack documents into an archive, send them through an invisible browser, and encrypt made-up documents. The test checks that they are stopped, that protection recovers when its event session is killed, and that installing and uninstalling leave nothing behind. `--part` runs one group: guard, relay, archive, browser, ransomware, health, system or install. The decoys send only zeros, to an address that leads nowhere. Both run on GitHub Actions for every change.
 
 **Not verified:** the camera and microphone lock was tested with a simulated device record and a real process, not yet with a physical camera and microphone. The scanner was run on more than 20 real apps, but never on the original `umber-finch.bin`, only on similar test files.
 

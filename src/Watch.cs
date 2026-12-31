@@ -186,11 +186,63 @@ namespace Straznik
             File.AppendAllText(FileName, string.Join("\t", new string[] { i.When.ToString("yyyy-MM-dd HH:mm:ss"), i.Program.Path, ((int)i.Risk).ToString(), i.Score.ToString(), main.Replace('\t', ' '), status, i.ReportPath ?? "" }) + "\r\n", new UTF8Encoding(false));
         }
 
-        public static List<string[]> Last(int n)
+        private static List<string[]> Read(string file, int columns)
         {
-            if (!File.Exists(FileName)) return new List<string[]>();
-            string[] l = File.ReadAllLines(FileName, Encoding.UTF8);
-            return l.Skip(Math.Max(0, l.Length - n)).Select(x => x.Split('\t')).Where(x => x.Length == 7).ToList();
+            if (!File.Exists(file)) return new List<string[]>();
+            return File.ReadAllLines(file, Encoding.UTF8).Select(x => x.Split('\t')).Where(x => x.Length == columns).ToList();
+        }
+
+        public static List<string[]> Last(int n) { List<string[]> l = Read(FileName, 7); return l.Skip(Math.Max(0, l.Count - n)).ToList(); }
+
+        // An event from the history, or null if the line is damaged.
+        public static Incident Parse(string[] h)
+        {
+            int risk; DateTime when = At(h[0]);
+            if (when == DateTime.MinValue || !int.TryParse(h[2], out risk) || h[1].IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+            Incident i = new Incident();
+            i.When = when; i.Program = new ProgramFacts(); i.Program.Path = h[1]; i.Program.File = Path.GetFileName(h[1]); i.Risk = risk >= 2 ? Risk.Block : Risk.Warning; i.ReportPath = h[6];
+            return i;
+        }
+
+        // Programs that would have been frozen since the given day: path -> how many times.
+        public static Dictionary<string, int> WouldFreeze(DateTime since)
+        {
+            Dictionary<string, int> d = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (string[] h in Read(FileName, 7).Where(x => x[5] == "would freeze" && At(x[0]) >= since)) { int n; d.TryGetValue(h[1], out n); d[h[1]] = n + 1; }
+            return d;
+        }
+
+        private static DateTime At(string s) { DateTime t; return DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out t) ? t : DateTime.MinValue; }
+
+        // What you decided about an event: the only way to know how often Straznik is wrong. Never leaves the computer.
+        private static string Decisions { get { return Path.Combine(Store.Dir, "decisions.tsv"); } }
+        private static string Time { get { return Path.Combine(Store.Dir, "protection-time.tsv"); } }
+
+        public static void Decide(Incident i, string decision)
+        {
+            Note(Decisions, i.Program.Path + "\t" + decision);
+        }
+
+        public static void Ran(int minutes) { Note(Time, minutes.ToString()); }
+
+        // Counting must never get in the way of protection, so a file that cannot be written is skipped.
+        private static void Note(string file, string text)
+        {
+            try { Directory.CreateDirectory(Store.Dir); File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\t" + text + "\r\n", new UTF8Encoding(false)); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        public static Totals Count(DateTime since)
+        {
+            Totals t = new Totals();
+            foreach (string[] h in Read(FileName, 7).Where(x => At(x[0]) >= since))
+                if (h[5] == "frozen") t.Frozen++; else if (h[5] == "would freeze") t.Would++; else t.Warnings++;
+            foreach (string[] d in Read(Decisions, 3).Where(x => At(x[0]) >= since))
+                if (d[2] == "undone") t.Undone++; else if (d[2] == "ended") t.Ended++;
+            t.Hours = Read(Time, 2).Where(x => At(x[0]) >= since).Sum(x => { int m; return int.TryParse(x[1], out m) ? m : 0; }) / 60;
+            return t;
         }
     }
+
+    public sealed class Totals { public int Warnings, Frozen, Would, Undone, Ended, Hours; }
 }

@@ -39,9 +39,11 @@ namespace Straznik
             else if (mode == "tool") Tool("esentutl.exe", "/y \"" + file + "\" /d \"" + beat + ".copy\" /o");
             else if (mode == "ransom") Scramble(file);
             else if (mode == "use") { Use(file, true); }
-            if (mode == "thief") return 0;                    // makes the copy and leaves: another program sends it
+            else if (mode == "pack") Pack(file, beat + ".zip");
+            else if (mode == "browser") { foreach (string f in Directory.GetFiles(file)) File.ReadAllBytes(f); Post(beat); }
+            if (mode == "thief" || mode == "pack") return 0;  // makes the copy and leaves: another program sends it
             byte[] zeros = new byte[1200];
-            bool quiet = mode == "idle" || mode == "use" || mode == "ransom";
+            bool quiet = mode == "idle" || mode == "browser" || mode == "use" || mode == "ransom";
             using (UdpClient u = new UdpClient())
                 for (int i = 1; i <= 200; i++)
                 {
@@ -57,6 +59,20 @@ namespace Straznik
             ProcessStartInfo si = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, exe), args);
             si.UseShellExecute = false; si.CreateNoWindow = true;
             using (Process p = Process.Start(si)) p.WaitForExit(10000);
+        }
+
+        private static void Pack(string dir, string zip)
+        {
+            using (FileStream fs = File.Create(zip))
+            using (System.IO.Compression.ZipArchive z = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+                foreach (string f in Directory.GetFiles(dir)) using (Stream s = z.CreateEntry(Path.GetFileName(f)).Open()) { byte[] b = File.ReadAllBytes(f); s.Write(b, 0, b.Length); }
+        }
+
+        // Starts a browser without a window. The page (made by the test) sends zeros to the test itself.
+        private static void Post(string beat)
+        {
+            ProcessStartInfo si = new ProcessStartInfo(File.ReadAllText(beat + ".browser"), "--headless=new --disable-gpu --no-first-run --user-data-dir=\"" + beat + ".profile\" \"" + File.ReadAllText(beat + ".url") + "\"");
+            si.UseShellExecute = false; Process.Start(si).Dispose();
         }
 
         // Overwrites made-up documents in the test folder with random data.
@@ -106,7 +122,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -336,6 +352,74 @@ namespace Straznik
                 && Top(Play(good, false, null, delegate(GuardEngine e) { e.Read(7, "d", decoy, T0); })) == Risk.Warning);
             ProgramFacts av = Prog("MsMpEng.exe", true, false); av.Microsoft = true;
             Check("decoy: Microsoft Defender may look at it", Top(Play(av, false, null, delegate(GuardEngine e) { e.Read(7, "d", decoy, T0); })) == Risk.None);
+        }
+
+        private static void Docs(GuardEngine e, int pid, int count, double gap) { Sensitive s = FileRules.Classify(Home + @"Documents\a.pdf"); for (int i = 0; i < count; i++) { DateTime at = T0.AddSeconds(i * gap); e.Read(pid, Home + @"Documents\f" + i + ".pdf", s, at); e.Tick(at); } }
+
+        // Thieves that try to stay below the limits.
+        private static void Patient()
+        {
+            ProgramFacts bad = Prog("x.exe", false, true), plain = Prog("viewer.exe", false, false), good = Prog("other.exe", true, false), mail = Prog("thunderbird.exe", true, false), curl = Prog("curl.exe", true, false);
+            curl.Windows = curl.Script = curl.Microsoft = true;
+            Check("slow: one document every 15 seconds, then sending, is caught", Top(Play(bad, false, null, delegate(GuardEngine e) { Docs(e, 7, 210, 15); Send(e, 9000000, 3200); e.Tick(T0.AddSeconds(3201)); })) == Risk.Block);
+            Check("slow: a break of 20 minutes does not make Straznik forget", Top(Play(bad, false, null, delegate(GuardEngine e) { Docs(e, 7, 210, 1.6); e.Tick(T0.AddSeconds(1500)); Send(e, 9000000, 1600); })) == Risk.Block);
+            Check("slow: looking through 210 photos in an unsigned viewer is normal", Top(Play(plain, false, null, delegate(GuardEngine e) { Docs(e, 7, 210, 15); })) == Risk.None);
+            Check("slow: 210 documents over a whole day are normal", Top(Play(plain, false, null, delegate(GuardEngine e) { Docs(e, 7, 210, 400); })) == Risk.None);
+
+            List<Incident> a = Team(plain, null, bad, delegate(GuardEngine e) { e.Wrote(7, "pack.zip", T0); Docs(e, 7, 60, 0.1); e.ReadCopy(9, "PACK.ZIP", T0.AddMinutes(30)); e.Send(9, 900000, "203.0.113.5", T0.AddMinutes(30)); e.Tick(T0.AddMinutes(31)); });
+            Check("archive: an unknown program sending an archive of your documents is blocked", a.Any(i => i.Pid == 9 && i.Risk == Risk.Block && i.Kinds.SetEquals(new Kind[] { Kind.Document })));
+            a = Team(plain, null, curl, delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Wrote(7, "pack.zip", T0.AddSeconds(8)); e.ReadCopy(9, "pack.zip", T0.AddMinutes(1)); e.Send(9, 900000, "203.0.113.5", T0.AddMinutes(1)); e.Tick(T0.AddMinutes(2)); });
+            Check("archive: curl sending it is reported", a.Any(i => i.Pid == 9 && i.Risk == Risk.Warning));
+            a = Team(plain, null, mail, delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Wrote(7, "pack.zip", T0.AddSeconds(8)); e.ReadCopy(9, "pack.zip", T0.AddMinutes(1)); e.Send(9, 900000, "203.0.113.5", T0.AddMinutes(1)); e.Tick(T0.AddMinutes(2)); });
+            Check("archive: a signed mail program sending it is normal", a.All(i => i.Pid != 9));
+            a = Team(plain, null, bad, delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Wrote(7, "photo1.jpg", T0.AddSeconds(8)); e.ReadCopy(9, "photo1.jpg", T0.AddMinutes(1)); e.Send(9, 900000, "203.0.113.5", T0.AddMinutes(1)); e.Tick(T0.AddMinutes(2)); });
+            Check("archive: a converted photo is not an archive", a.All(i => i.Pid != 9));
+            a = Team(plain, null, bad, delegate(GuardEngine e) { Docs(e, 7, 10, 0.1); e.Wrote(7, "pack.zip", T0.AddSeconds(8)); e.ReadCopy(9, "pack.zip", T0.AddMinutes(1)); });
+            Check("archive: a few documents are not followed", a.Count == 0);
+            a = Team(good, null, bad, delegate(GuardEngine e) { e.Wrote(7, "pack.zip", T0); for (int i = 0; i < 5000; i++) e.Wrote(9, "noise" + i, T0.AddSeconds(1)); Docs(e, 7, 60, 0.1); e.ReadCopy(9, "pack.zip", T0.AddMinutes(1)); e.Send(9, 900000, "203.0.113.5", T0.AddMinutes(1)); e.Tick(T0.AddMinutes(2)); });
+            Check("archive: thousands of other files do not push out the trace", a.Any(i => i.Pid == 9 && i.Risk == Risk.Block));
+            a = new List<Incident>(); ProgramFacts signed = Prog("signed.exe", true, false);
+            GuardEngine both = new GuardEngine(delegate(int p) { return p == 9 ? signed : good; }, delegate { return false; }, delegate { return 100000; }, delegate { return new List<string> { "card numbers: 2" }; }, a.Add);
+            Docs(both, 7, 60, 0.1); both.Wrote(7, "pack.zip", T0.AddSeconds(8)); Docs(both, 9, 60, 0.1); both.ReadCopy(9, "pack.zip", T0.AddMinutes(1)); both.Send(9, 90000000, "203.0.113.5", T0.AddMinutes(1)); both.Tick(T0.AddMinutes(2));
+            Check("archive: a signed program is never frozen for documents alone, even with " + a.Where(i => i.Pid == 9).Select(i => i.Score).DefaultIfEmpty(0).Max() + " points", Top(a) == Risk.Warning && a.Any(i => i.Pid == 9 && i.Score >= GuardEngine.BlockAt));
+
+            ProgramFacts chrome = Prog("chrome.exe", true, false);
+            Action<GuardEngine, int> browse = delegate(GuardEngine e, int owner) { e.HiddenFor = delegate(int p) { return p == 9 ? owner : 0; }; Docs(e, 7, 60, 0.1); e.Send(9, 9000000, "203.0.113.5", T0.AddSeconds(20)); e.Tick(T0.AddSeconds(21)); };
+            Check("browser: data sent by an invisible browser counts for the program that started it", Team(bad, null, chrome, delegate(GuardEngine e) { browse(e, 7); }).Any(i => i.Pid == 7 && i.Risk == Risk.Block && i.Sent == 9000000));
+            Check("browser: your own browsing does not", Team(bad, null, chrome, delegate(GuardEngine e) { browse(e, 0); }).All(i => i.Sent == 0));
+            Check("browser: an invisible one is recognised", GuardSession.Hidden("msedge.exe --headless=new --user-data-dir=C:\\t x") && GuardSession.Hidden("chrome --window-position=-32000,0") && !GuardSession.Hidden("chrome.exe --profile-directory=Default") && !GuardSession.Hidden(null));
+            a = Play(bad, false, null, delegate(GuardEngine e) { Docs(e, 7, 60, 0.1); e.Started(7); Send(e, 9000000, 20); e.Tick(T0.AddSeconds(21)); });
+            Check("a new process does not answer for a finished one with the same number", a.All(i => i.Sent == 0));
+        }
+
+        private static Incident Case(ProgramFacts p, Risk risk, params Kind[] kinds)
+        {
+            Incident i = new Incident(); i.When = DateTime.Now; i.Program = p; i.Risk = risk; i.Score = 90; i.Reasons.Add(new Reason("test", 90)); i.ReportPath = ""; foreach (Kind k in kinds) i.Kinds.Add(k);
+            return i;
+        }
+
+        // The first week: only what can hardly be a mistake is frozen, the rest is written down.
+        private static void Observing()
+        {
+            ProgramFacts temp = Prog("x.exe", false, true), plain = Prog("tool.exe", false, false), ps = Prog("powershell.exe", true, false); ps.Script = ps.Windows = true;
+            Incident locker = Case(plain, Risk.Block, Kind.Document); locker.Broken = 3;
+            Check("observing: ransomware and a decoy file freeze at once", Reaction.Freezes(locker, Reaction.Observe) && Reaction.Freezes(Case(plain, Risk.Block, Kind.Decoy), Reaction.Observe));
+            Check("observing: an unknown program from Downloads or a script taking passwords freezes at once", Reaction.Freezes(Case(temp, Risk.Block, Kind.Browser), Reaction.Observe) && Reaction.Freezes(Case(ps, Risk.Block, Kind.Wallet), Reaction.Observe));
+            Check("observing: other programs are only noted", !Reaction.Freezes(Case(plain, Risk.Block, Kind.Keys), Reaction.Observe) && !Reaction.Freezes(Case(temp, Risk.Block, Kind.Document), Reaction.Observe) && !Reaction.Freezes(Case(ps, Risk.Block, Kind.Keys), Reaction.Observe));
+            Check("observing: the other two settings do what they say", Reaction.Freezes(Case(plain, Risk.Block, Kind.Keys), Reaction.Freeze) && !Reaction.Freezes(locker, Reaction.WarnOnly) && !Reaction.Freezes(Case(temp, Risk.Warning, Kind.Decoy), Reaction.Freeze));
+            Check("observing: the question comes after 7 days, also when the clock was moved back", !Reaction.Over(100, 106) && Reaction.Over(100, 107) && Reaction.Over(100, 99) && !Reaction.Over(0, 5000));
+
+            DateTime start = DateTime.Now.AddMinutes(-1);
+            History.Add(Case(plain, Risk.Block, Kind.Keys), "would freeze"); History.Add(Case(plain, Risk.Block, Kind.Keys), "would freeze"); History.Add(Case(temp, Risk.Block, Kind.Browser), "frozen"); History.Add(Case(temp, Risk.Warning), "not blocked");
+            History.Decide(Case(temp, Risk.Block), "undone"); History.Decide(Case(temp, Risk.Block), "ended"); for (int i = 0; i < 13; i++) History.Ran(10);
+            Totals n = History.Count(start), later = History.Count(DateTime.Now.AddDays(1));
+            Check("counter: events, decisions and hours add up", n.Would == 2 && n.Frozen == 1 && n.Warnings == 1 && n.Undone == 1 && n.Ended == 1 && n.Hours == 2);
+            Check("counter: older entries do not count", later.Would + later.Frozen + later.Warnings + later.Undone + later.Ended + later.Hours == 0);
+            Dictionary<string, int> w = History.WouldFreeze(start);
+            Check("observing: the list shows each program once", w.Count == 1 && w[plain.Path] == 2);
+            File.AppendAllText(Path.Combine(Store.Dir, "events.tsv"), "yesterday\tC:\\a.exe\tmany\t\t\t\t\r\n2026-01-01 10:00:00\ta|b\t2\t1\tx\tfrozen\t\r\nbroken line\r\n");
+            List<string[]> last = History.Last(200);
+            Check("history: damaged lines do not stop Straznik from starting", last.Select(History.Parse).Count(i => i != null) == 4 && History.Count(start).Frozen == 1);
         }
 
         private static void Ransom(string dir)
@@ -620,6 +704,8 @@ namespace Straznik
                 bool all = string.IsNullOrEmpty(part), any = false;
                 if (all || part == "guard") { any = true; Guard(t, dir, fake, "read"); Guard(t, dir, fake, "copy"); Guard(t, dir, fake, "tool"); }
                 if (all || part == "relay") { any = true; Relay(t, dir, fake); }
+                if (all || part == "archive") { any = true; Archive(t, dir); }
+                if (all || part == "browser") { any = true; Browser(t, dir); }
                 if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
                 if (all || part == "health") { any = true; Health(t, dir, fake); }
                 if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
@@ -711,6 +797,95 @@ namespace Straznik
                     lock (got) foreach (Incident i in got) t.Info("process " + i.Pid + " of " + b.Id + ", frozen: " + i.Frozen + ", " + string.Join(" ", i.Actions.ToArray()));
                 }
                 finally { Finish(one, a); Finish(two, b); }
+        }
+
+        private static string MakeDocs(string dir, int count)
+        {
+            string docs = Path.Combine(dir, "Documents"); Directory.CreateDirectory(docs);
+            for (int i = 0; i < count; i++) File.WriteAllText(Path.Combine(docs, "note" + i.ToString("000") + ".txt"), "made-up text " + new string('x', 6000));
+            return docs;
+        }
+
+        // One program packs documents into an archive and exits, another one sends the archive.
+        private static void Archive(Checks t, string dir)
+        {
+            string docs = MakeDocs(dir, 80), one = Path.Combine(dir, "packer.exe"), two = Path.Combine(dir, "mailer.exe"), beat = Path.Combine(dir, "archive.txt"), self = Process.GetCurrentProcess().MainModule.FileName;
+            File.Copy(self, one); File.Copy(self, two);
+            List<Incident> got = new List<Incident>(); Process a = null, b = null;
+            using (GuardSession g = new GuardSession("StraznikTest", delegate { return false; }, delegate(Incident i)
+            {
+                if (!i.Program.Path.Equals(two, StringComparison.OrdinalIgnoreCase)) return;
+                if (i.Risk == Risk.Block) Blocker.Block(i);
+                lock (got) got.Add(i);
+            }))
+                try
+                {
+                    g.Start(); Thread.Sleep(800);
+                    a = Decoy.Start(one, docs, beat, "pack"); a.WaitForExit(8000); Thread.Sleep(500);
+                    b = Decoy.Start(two, beat + ".zip", Path.Combine(dir, "archive2.txt"), "read");
+                    t.Check("archive: the program that sends packed documents is frozen", Wait(delegate { lock (got) return got.Any(i => i.Frozen); }, 10000));
+                    lock (got) foreach (Incident i in got) t.Info(i.Risk + " (" + i.Score + "), sent " + i.Sent + ": " + string.Join(" ", i.Reasons.Select(r => r.Text).ToArray()));
+                    t.Info(g.Diagnostics);
+                }
+                finally { Finish(one, a); Finish(two, b); }
+        }
+
+        // A program reads documents and lets a real browser without a window send them.
+        private static void Browser(Checks t, string dir)
+        {
+            string edge = new Environment.SpecialFolder[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }.Select(f => Path.Combine(Environment.GetFolderPath(f), @"Microsoft\Edge\Application\msedge.exe")).FirstOrDefault(File.Exists);
+            IPAddress me = Dns.GetHostAddresses(Dns.GetHostName()).FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(x));
+            if (edge == null || me == null) { t.Info("browser not tested: no Edge or no network here"); return; }
+            string docs = MakeDocs(dir, 80), exe = Path.Combine(dir, "poster.exe"), beat = Path.Combine(dir, "poster.txt");
+            File.Copy(Process.GetCurrentProcess().MainModule.FileName, exe);
+            TcpListener server = new TcpListener(me, 0); server.Start(); long received = 0;
+            string url = "http://" + me + ":" + ((IPEndPoint)server.LocalEndpoint).Port + "/";
+            byte[] page = Encoding.ASCII.GetBytes("<script>setInterval(function(){fetch('/x',{method:'POST',body:new Uint8Array(400000)})},300)</script>");
+            Thread serve = new Thread(delegate()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        TcpClient c = server.AcceptTcpClient();
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try
+                            {
+                                using (c)
+                                using (NetworkStream s = c.GetStream())
+                                {
+                                    s.ReadTimeout = 700; byte[] b = new byte[65536]; int n;
+                                    try { while ((n = s.Read(b, 0, b.Length)) > 0) { Interlocked.Add(ref received, n); if (b[0] == 'G') break; } } catch (IOException) { }
+                                    byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + page.Length + "\r\nConnection: close\r\n\r\n");
+                                    s.Write(head, 0, head.Length); s.Write(page, 0, page.Length);
+                                }
+                            }
+                            catch (IOException) { }
+                        });
+                    }
+                }
+                catch (SocketException) { }
+            });
+            serve.IsBackground = true; serve.Start();
+            File.WriteAllText(beat + ".browser", edge); File.WriteAllText(beat + ".url", url);
+            List<Incident> got = new List<Incident>(); Process p = null;
+            using (GuardSession g = Watch("StraznikTest", dir, got))
+                try
+                {
+                    g.Start(); Thread.Sleep(800);
+                    p = Decoy.Start(exe, docs, beat, "browser");
+                    bool ok = Wait(delegate { lock (got) return got.Any(i => i.Frozen && i.Sent > 0); }, 25000);
+                    t.Check("browser: a program that sends documents through an invisible browser is frozen", ok);
+                    t.Info("received by the test server: " + Interlocked.Read(ref received) / 1024 + " KB, " + g.Diagnostics);
+                    lock (got) foreach (Incident i in got) t.Info(i.Risk + " (" + i.Score + "), sent " + i.Sent);
+                }
+                finally
+                {
+                    server.Stop(); Finish(exe, p);
+                    foreach (Process b in Process.GetProcessesByName("msedge")) { if ((Sys.CommandLine(b.Id) ?? "").Contains(beat + ".profile")) Blocker.Kill(b.Id, edge); b.Dispose(); }
+                    Thread.Sleep(500);
+                }
         }
 
         private static void Ransomware(Checks t, string dir)

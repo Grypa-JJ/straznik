@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Straznik")]
 [assembly: AssemblyProduct("Straznik")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 
 namespace Straznik
 {
@@ -37,6 +37,12 @@ namespace Straznik
             if (mode != "--shot" && !OnlyOne(mode)) return 0;
             if (!Sys.IsAdmin() || mode.Length == 0) try { MicCover.Recover(); } catch (System.Runtime.InteropServices.COMException) { }
             MainForm f = new MainForm(mode);
+            if (mode == "--shot" && Opt(args, "--tab") == "review")
+            {
+                if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
+                Form r = f.ReviewWindow(new System.Collections.Generic.Dictionary<string, int> { { @"C:\Users\x\AppData\Local\Programs\backup\backup.exe", 4 }, { @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", 1 } });
+                Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
+            }
             if (mode == "--shot") { if (Opt(args, "--lang") != null) { L.Load(Opt(args, "--lang")); f.Dispose(); f = new MainForm(mode); } Shot(f, Opt(args, "--out"), Opt(args, "--tab")); }
             Application.Run(f);
             return 0;
@@ -128,16 +134,17 @@ namespace Straznik
         }
 
         // Saves a picture of its own window, to check the layout.
-        private static void Shot(MainForm f, string path, string tab)
+        private static void Shot(Form f, string path, string tab)
         {
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
             DateTime limit = DateTime.Now.AddSeconds(30);
             t.Interval = 500;
             t.Tick += delegate
             {
-                if (!f.Ready && DateTime.Now < limit) return;
+                MainForm m = f as MainForm;
+                if (m != null && !m.Ready && DateTime.Now < limit) return;
                 t.Stop();
-                if (tab != null) f.SelectTab(int.Parse(tab));
+                if (tab != null && m != null) m.SelectTab(int.Parse(tab));
                 f.Refresh();
                 using (Bitmap b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); b.Save(path); }
                 f.Close();

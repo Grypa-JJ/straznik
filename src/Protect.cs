@@ -26,6 +26,9 @@ namespace Straznik
 
         private static readonly Dictionary<string, ProgramFacts> cache = new Dictionary<string, ProgramFacts>(StringComparer.OrdinalIgnoreCase);
 
+        // Programs that do what a script or another program tells them.
+        public static bool Runs(string file) { return Scripts.Contains(file) || Tools.Contains(file); }
+
         public static ProgramFacts Of(int pid)
         {
             string path = Sys.PathOf(pid);
@@ -146,7 +149,32 @@ namespace Straznik
             using (RegistryKey k = Registry.LocalMachine.CreateSubKey(Key)) k.SetValue(name, value, RegistryValueKind.DWord);
         }
 
-        public static bool AutoBlock { get { return Get("AutoBlock", 1) != 0; } set { Set("AutoBlock", value ? 1 : 0); } }
+        // Reaction.WarnOnly, Freeze or Observe. The name is from version 0.2, where it was yes or no.
+        public static int Mode { get { return Get("AutoBlock", Reaction.Observe); } set { Set("AutoBlock", value); if (value == Reaction.Observe) Set("ObserveSince", Reaction.Today); } }
+        public static int ObserveSince { get { return Get("ObserveSince", 0); } }
+    }
+
+    // What to do about a high-risk program. A new user starts with a week of observation: Straznik freezes only what can hardly be
+    // a mistake, notes what else it would have frozen, and then asks.
+    public static class Reaction
+    {
+        public const int WarnOnly = 0, Freeze = 1, Observe = 2, Days = 7;
+        public static int Today { get { return (int)(DateTime.Now.Date - new DateTime(2020, 1, 1)).TotalDays; } }
+        public static bool Over(int since, int today) { return since > 0 && (today - since >= Days || since > today); }        // the second part: the clock was moved back
+
+        public static bool Freezes(Incident i, int mode)
+        {
+            if (i.Risk != Risk.Block || mode == WarnOnly) return false;
+            return mode == Freeze || Certain(i);
+        }
+
+        // Encrypting documents, opening a decoy, an unknown program from Temp or Downloads that takes secrets,
+        // or a Windows script that takes browser passwords or a wallet.
+        public static bool Certain(Incident i)
+        {
+            bool secrets = i.Kinds.Any(k => k != Kind.Document), money = i.Kinds.Contains(Kind.Browser) || i.Kinds.Contains(Kind.Wallet);
+            return i.Broken > 0 || i.Kinds.Contains(Kind.Decoy) || secrets && !i.Program.Signed && i.Program.RiskyPlace || money && i.Program.Script && i.Program.Windows;
+        }
     }
 
     // Freezing is reversible: the program stops where it is and can continue without losing data.

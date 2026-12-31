@@ -21,7 +21,9 @@ namespace Straznik
         private readonly Button btnScan = new Button(), btnScanAll = new Button(), btnBlock = new Button(), btnRefresh = new Button(), btnLive = new Button(), btnUnblock = new Button(),
             btnGuard = new Button(), btnReport = new Button(), btnTrust = new Button(), btnKill = new Button(), btnHash = new Button(),
             btnAllow = new Button(), btnDeny = new Button(), btnInstall = new Button(), btnRemove = new Button(), btnUntrust = new Button();
-        private readonly CheckBox chkAuto = new CheckBox(), chkDecoys = new CheckBox();
+        private readonly CheckBox chkDecoys = new CheckBox();
+        private readonly ComboBox cmbMode = new ComboBox();
+        private readonly Label totals = new Label();
         private readonly ComboBox cmbSensors = new ComboBox(), cmbLang = new ComboBox();
         private readonly ListView sensors = new ListView(), trusted = new ListView();
         private readonly Label sensorInfo = new Label(), installInfo = new Label();
@@ -42,7 +44,9 @@ namespace Straznik
         private LiveSession session;
         private LiveTracker tracker;
         private GuardSession guard;
-        private volatile bool autoBlock = true;
+        private volatile int mode = Reaction.Observe;
+        private Form review;
+        private DateTime counted = DateTime.Now;
         private bool scanning, filling, refreshing;
 
         // The list is loaded and nothing is being scanned.
@@ -89,6 +93,9 @@ namespace Straznik
             health.Tick += delegate
             {
                 if (guard != null && !guardInfo.Text.StartsWith("!")) guardInfo.Text = L.F("Protection is on. Events checked: {0}, lost: {1}, restarts: {2}.", guard.Events, guard.Dropped, guard.Restarts);
+                int m = (int)(DateTime.Now - counted).TotalMinutes;
+                if (guard != null && m >= 10) { counted = DateTime.Now; History.Ran(Math.Min(m, 15)); ShowTotals(); }      // longer means the computer was asleep
+                if (guard != null) Review();
             };
             Load += delegate { Begin(); };
             FormClosing += OnClosingWindow;
@@ -107,7 +114,7 @@ namespace Straznik
             if (begun) return;
             begun = true;
             foreach (string[] h in History.Last(200)) AddOld(h);
-            RefreshApps(true); timer.Start(); health.Start();
+            RefreshApps(true); timer.Start(); health.Start(); ShowTotals();
             if (admin) ShowTrusted();
             bool auto = start == "--tray" || (Straznik.Setup.RunningInstalled && admin);
             if (auto || start == "--guard") StartGuard();
@@ -222,16 +229,21 @@ namespace Straznik
             chkDecoys.Text = L.T("Decoy files in Documents"); chkDecoys.AutoSize = true; chkDecoys.Margin = new Padding(12, 11, 0, 0); chkDecoys.Checked = Trust.Get("Decoys", 1) != 0; chkDecoys.Enabled = admin;
             chkDecoys.CheckedChanged += delegate { Trust.Set("Decoys", chkDecoys.Checked ? 1 : 0); if (!chkDecoys.Checked) Decoys.Remove(); else if (guard != null) Decoys.Place(); };
             guardInfo.AutoSize = true; guardInfo.Margin = new Padding(8, 12, 0, 0); guardInfo.Text = L.T("Protection is off.");
-            chkAuto.Text = L.T("Freeze high-risk programs automatically"); chkAuto.AutoSize = true; chkAuto.Margin = new Padding(12, 11, 0, 0);
-            autoBlock = Trust.AutoBlock; chkAuto.Checked = autoBlock; chkAuto.Enabled = admin;
-            chkAuto.CheckedChanged += delegate { autoBlock = chkAuto.Checked; Trust.AutoBlock = autoBlock; };
+            // In the order of Reaction.WarnOnly, Freeze, Observe.
+            cmbMode.DropDownStyle = ComboBoxStyle.DropDownList; cmbMode.Width = 300; cmbMode.Margin = new Padding(12, 8, 0, 0);
+            cmbMode.Items.AddRange(new object[] { L.T("High risk: only warn"), L.T("High risk: freeze the program"), L.T("High risk: observe for a week, then ask") });
+            mode = Trust.Mode; cmbMode.SelectedIndex = Math.Max(0, Math.Min(2, mode)); cmbMode.Enabled = admin;
+            cmbMode.SelectionChangeCommitted += delegate { SetMode(cmbMode.SelectedIndex); };
+            totals.Dock = DockStyle.Bottom; totals.AutoSize = false; totals.Height = 46; totals.Padding = new Padding(8, 6, 8, 0); totals.ForeColor = SystemColors.GrayText;
+            p.Controls.Add(totals);
             p.Controls.Add(events);
             p.Controls.Add(Bar(
                 Setup(btnReport, L.T("Open report"), delegate { OpenReport(); }),
                 Setup(btnTrust, L.T("Restore and trust"), delegate { Incident i = SelectedIncident(); if (i != null) Restore(i); }),
                 Setup(btnKill, L.T("End program"), delegate { Incident i = SelectedIncident(); if (i != null) End(i); }),
                 Setup(btnHash, L.T("Look up on VirusTotal"), delegate { Incident i = SelectedIncident(); if (i != null) LookUp(i); })));
-            p.Controls.Add(Bar(Setup(btnGuard, L.T("Turn on protection"), delegate { if (guard == null) StartGuard(); else StopGuard(); }), chkAuto, chkDecoys, guardInfo));
+            p.Controls.Add(Bar(Setup(btnGuard, L.T("Turn on protection"), delegate { if (guard == null) StartGuard(); else StopGuard(); }), cmbMode, chkDecoys));
+            FlowLayoutPanel state = Bar(guardInfo); p.Controls.Add(state); state.BringToFront(); events.BringToFront();
             p.Controls.Add(Note(L.T("Watches which programs read saved passwords, keys, wallets and your documents, how much they send afterwards, and whether they encrypt your files. A frozen program can be restored without losing data.")));
             return p;
         }
@@ -480,7 +492,8 @@ namespace Straznik
                 GuardSession g = new GuardSession("StraznikGuard", Trust.IsTrusted, OnIncident);
                 g.Trouble = delegate(string t) { Ui(delegate { guardInfo.Text = (g.Restarts == 0 ? "! " : "") + t; Alert("Straznik", t); }); };
                 g.Start();
-                guard = g;
+                guard = g; counted = DateTime.Now;
+                if (mode == Reaction.Observe && Trust.ObserveSince == 0) SetMode(Reaction.Observe);
                 if (chkDecoys.Checked) Decoys.Place();
                 btnGuard.Text = L.T("Turn off protection"); guardInfo.Text = L.T("Protection is on.");
             }
@@ -495,26 +508,75 @@ namespace Straznik
 
         private void OnIncident(Incident i)      // called from the guard thread: react first, inform later
         {
-            if (i.Risk == Risk.Block && autoBlock) Blocker.Block(i);
-            else i.Actions.Add(L.T(i.Risk == Risk.Block ? "Automatic freezing is off, so nothing was blocked." : "Nothing was blocked: the score is below the blocking threshold."));
+            bool freeze = Reaction.Freezes(i, mode), would = !freeze && i.Risk == Risk.Block && mode == Reaction.Observe;
+            if (freeze) Blocker.Block(i);
+            else i.Actions.Add(L.T(would ? "Straznik is still observing, so it only noted that it would have frozen this program." : i.Risk == Risk.Block ? "Automatic freezing is off, so nothing was blocked." : "Nothing was blocked: the score is below the blocking threshold."));
             i.StartedBy = Sys.PathOf(Sys.ParentOf(i.Pid));
-            try { Reports.Save(i); History.Add(i, i.Frozen ? "frozen" : "not blocked"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Reports.Save(i); History.Add(i, i.Frozen ? "frozen" : would ? "would freeze" : "not blocked"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             Ui(delegate
             {
                 string main = i.Reasons.OrderByDescending(r => r.Points).First().Text;
-                ListViewItem v = new ListViewItem(new string[] { i.When.ToString("HH:mm:ss"), i.Program.File, L.T(i.Risk == Risk.Block ? "high" : "warning") + " (" + i.Score + ")", main, L.T(i.Frozen ? "frozen" : i.Risk == Risk.Block && autoBlock ? "not frozen, see report" : "not blocked") });
+                ListViewItem v = new ListViewItem(new string[] { i.When.ToString("HH:mm:ss"), i.Program.File, L.T(i.Risk == Risk.Block ? "high" : "warning") + " (" + i.Score + ")", main, L.T(i.Frozen ? "frozen" : freeze ? "not frozen, see report" : would ? "would freeze" : "not blocked") });
                 v.Tag = i; v.ToolTipText = i.Program.Path;
                 v.ForeColor = i.Risk == Risk.Block ? Color.Firebrick : Color.DarkGoldenrod;
                 events.Items.Insert(0, v);
                 Alert(L.F(i.Frozen ? "Frozen: {0}" : i.Risk == Risk.Block ? "High risk: {0}" : "Warning: {0}", i.Program.File), main);
                 if (i.Frozen) Ask(i);
+                ShowTotals();
             });
+        }
+
+        private void SetMode(int m)
+        {
+            mode = m; Trust.Mode = m; cmbMode.SelectedIndex = m;
+        }
+
+        private void ShowTotals()
+        {
+            Totals t = History.Count(DateTime.Now.AddDays(-30));
+            totals.Text = L.F("Last 30 days: protection on for {0} h, warnings {1}, frozen {2}, would have been frozen {3}. You undid {4} and ended {5}. These numbers never leave this computer.", t.Hours, t.Warnings, t.Frozen, t.Would, t.Undone, t.Ended);
+        }
+
+        // After a week of observation: shows what would have been frozen and lets the user decide.
+        private void Review()
+        {
+            if (review != null || mode != Reaction.Observe || !admin || !Reaction.Over(Trust.ObserveSince, Reaction.Today)) return;
+            review = ReviewWindow(History.WouldFreeze(DateTime.Now.Date.AddDays(Math.Min(0, Trust.ObserveSince - Reaction.Today))));
+            review.FormClosed += delegate { if (mode == Reaction.Observe) SetMode(Reaction.Observe); review = null; };       // closing the window means: keep observing
+            review.Show();
+        }
+
+        public Form ReviewWindow(Dictionary<string, int> found)
+        {
+            Form f = new Form();
+            f.Text = L.T("Straznik: the week of observation is over"); f.Icon = Icon; f.Font = Font; f.StartPosition = FormStartPosition.CenterScreen; f.ClientSize = new Size(760, 420); f.MinimizeBox = false;
+            Label l = new Label(); l.Dock = DockStyle.Top; l.Height = 96; l.Padding = new Padding(16, 12, 16, 0);
+            l.Text = found.Count == 0 ? L.T("Straznik would not have frozen any other program. You can safely let it freeze high-risk programs by itself.")
+                : L.T("Straznik would have frozen the programs below. Tick the ones you know: it will leave them alone. If you do not know one, scan the computer with an antivirus.\n\nPrograms that run scripts cannot be ticked, because any script could then use that trust.");
+            ListView v = new ListView(); SetupList(v, "Program", 180, "Location", 440, "How many times", 110); v.CheckBoxes = true;
+            foreach (KeyValuePair<string, int> x in found.OrderByDescending(x => x.Value))
+            {
+                ListViewItem i = new ListViewItem(new string[] { Path.GetFileName(x.Key), x.Key, x.Value.ToString() }); i.Tag = x.Key;
+                v.Items.Add(i);
+            }
+            v.ItemCheck += delegate(object o, ItemCheckEventArgs e)
+            {
+                string path = (string)v.Items[e.Index].Tag;
+                if (e.NewValue == CheckState.Checked && (!File.Exists(path) || !Trust.CanTrust(Facts.OfFile(path)))) e.NewValue = CheckState.Unchecked;
+            };
+            FlowLayoutPanel bar = Bar(
+                Setup(new Button(), L.T("Freeze from now on"), delegate { foreach (ListViewItem i in v.CheckedItems) Trust.Add(Facts.OfFile((string)i.Tag)); ShowTrusted(); SetMode(Reaction.Freeze); f.Close(); }),
+                Setup(new Button(), L.T("Observe for another week"), delegate { SetMode(Reaction.Observe); f.Close(); }),
+                Setup(new Button(), L.T("Only warn"), delegate { SetMode(Reaction.WarnOnly); f.Close(); }));
+            bar.Dock = DockStyle.Bottom;
+            f.Controls.Add(v); f.Controls.Add(l); f.Controls.Add(bar);
+            return f;
         }
 
         private void AddOld(string[] h)
         {
-            Incident i = new Incident();
-            i.When = DateTime.Parse(h[0]); i.Program = new ProgramFacts(); i.Program.Path = h[1]; i.Program.File = Path.GetFileName(h[1]); i.Risk = (Risk)int.Parse(h[2]); i.ReportPath = h[6];
+            Incident i = History.Parse(h);
+            if (i == null) return;
             ListViewItem v = new ListViewItem(new string[] { h[0].Substring(5, 11), i.Program.File, L.T(i.Risk == Risk.Block ? "high" : "warning") + " (" + h[3] + ")", h[4], L.T(h[5]) + " (" + L.T("earlier") + ")" });
             v.Tag = i; v.ToolTipText = h[1]; v.ForeColor = SystemColors.GrayText;
             events.Items.Insert(0, v);
@@ -560,10 +622,12 @@ namespace Straznik
             if (MessageBox.Show(this, q, "Straznik", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
             try
             {
+                bool was = i.Frozen;
                 if (trust) { Trust.Add(i.Program); ShowTrusted(); } else if (guard != null) guard.AllowOnce(i.Pid, i.Program.Path);
                 Firewall.UnblockExe(i.Program.Path);
                 if (i.Frozen) { Blocker.Resume(i.Pid, i.Program.Path); i.Frozen = false; }
                 SetStatus(i, L.T(trust ? "restored, trusted" : "restored once"));
+                History.Decide(i, was ? "undone" : "trusted"); ShowTotals();
                 return true;
             }
             catch (Exception ex) { status.Text = L.F("Error: {0}", ex.Message); return false; }
@@ -585,6 +649,7 @@ namespace Straznik
         {
             bool ok = Blocker.Kill(i.Pid, i.Program.Path);
             i.Frozen = false;
+            if (ok) { History.Decide(i, "ended"); ShowTotals(); }
             SetStatus(i, L.T(ok ? "ended" : "already gone"));
         }
 
@@ -592,7 +657,8 @@ namespace Straznik
 
         private void Open(Incident i)
         {
-            if (i.ReportPath == null || !File.Exists(i.ReportPath)) { status.Text = L.T("The report file does not exist."); return; }
+            // The path comes from a file that other programs may be able to change, so only a report is opened, never a program.
+            if (i.ReportPath == null || !i.ReportPath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || !File.Exists(i.ReportPath)) { status.Text = L.T("The report file does not exist."); return; }
             Sys.OpenAsUser(i.ReportPath);
         }
 

@@ -12,8 +12,8 @@ using System.Threading;
 
 namespace Straznik
 {
-    // Decoy: a bait file nobody needs. Remote: a real browser started under remote control.
-    public enum Kind { Browser, Wallet, Messenger, Keys, Document, Decoy, Remote }
+    // Decoy: a bait file nobody needs. Remote: a real browser started under remote control. Archive: a file another program made from many documents.
+    public enum Kind { Browser, Wallet, Messenger, Keys, Document, Decoy, Remote, Archive }
     public enum Risk { None, Warning, Block }
 
     public sealed class Sensitive
@@ -35,6 +35,8 @@ namespace Straznik
             { ".doc", ".docx", ".odt", ".rtf", ".pdf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".txt", ".jpg", ".jpeg", ".png", ".heic" };
 
         public static readonly string[] DecoyNames = { "!accounts-and-passwords.txt", "zz-wallet-recovery-phrase.txt" };
+
+        public static bool LooksLikeDocument(string path) { int dot = path.LastIndexOf('.'); return dot >= 0 && DocExt.Contains(path.Substring(dot).ToLowerInvariant()); }
 
         public static Sensitive Classify(string path)
         {
