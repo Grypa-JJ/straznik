@@ -299,7 +299,7 @@ namespace Straznik
         private bool pretend;
         internal void Pretend(string what)
         {
-            pretend = what != "off"; events.Items.Clear(); sensors.Items.Clear(); totals.Text = ""; DateTime now = DateTime.Now;
+            pretend = what != "off"; status.Hide(); events.Items.Clear(); sensors.Items.Clear(); totals.Text = ""; DateTime now = DateTime.Now;
             Incident i = new Incident(); i.When = now.Date.AddHours(9); i.Program = new ProgramFacts(); i.Program.File = "Notes"; i.Program.Path = "";
             ListViewItem v = new ListViewItem(new string[] { "09:00:00", "Notes", L.T("information"), L.F("New in autostart ({0}): {1}", L.T("startup entry"), @"C:\x\notes.exe"), "" }); v.Tag = i; events.Items.Add(v);
             if (what == "camera" || what == "uses")

@@ -270,7 +270,9 @@ namespace Straznik
             if (s.Later) note.Text = " "; else note.Visibility = Visibility.Collapsed;
             view.Measure(new Size(Width, double.PositiveInfinity));
             f.ClientSize = new System.Drawing.Size((int)(Width * scale), Math.Min((int)Math.Ceiling(view.DesiredSize.Height * scale), Forms.Screen.PrimaryScreen.WorkingArea.Height - 60));
-            f.Shown += delegate { h.Select(); if (first != null) first.Focus(); };
+            // Without this the first button would get the keyboard by itself.
+            view.Focusable = true; view.FocusVisualStyle = null;
+            f.Shown += delegate { h.Select(); if (first != null) first.Focus(); else view.Focus(); };
             return delegate(string t) { note.Text = t; };
         }
 

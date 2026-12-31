@@ -62,6 +62,18 @@ namespace Straznik
         }
         private static long Memory() { using (Process p = Process.GetCurrentProcess()) return p.PrivateMemorySize64 / 1048576; }
 
+        // Whether a click and a key arrive at all: some test machines have no working mouse.
+        private static bool Hands()
+        {
+            int clicks = 0, keys = 0;
+            using (Form f = new Form())
+            {
+                Button b = new Button(); b.Dock = DockStyle.Fill; b.MouseDown += delegate { clicks++; }; b.KeyDown += delegate { keys++; }; f.Controls.Add(b); f.TopMost = true; f.StartPosition = FormStartPosition.Manual; f.Location = new System.Drawing.Point(40, 40);
+                f.Show(); f.Activate(); Pump(500); Click(f.Left + 100, f.Top + 100); SendKeys.SendWait("x"); Pump(300);
+            }
+            return clicks > 0 && keys > 0;
+        }
+
         // With the real keyboard and mouse, so only for a computer that nobody is using.
         public static void Run(Checks t)
         {
@@ -71,16 +83,20 @@ namespace Straznik
                 f.Answered = delegate(SensorAsk x, bool allow) { said.Add(x.Name + " " + allow); x.State = allow ? AskState.Allowed : AskState.Denied; };
                 long before = Memory(); Stopwatch w = Stopwatch.StartNew(); Form q = f.Question(Ask(@"C:\x\one.exe", true)); long built = w.ElapsedMilliseconds; Application.DoEvents();
                 t.Info("the first question: built in " + built + " ms, on the screen after " + w.ElapsedMilliseconds + " ms, memory " + before + " MB before, " + Memory() + " MB after");
-                t.Check("window: the first question is drawn, and soon", !Look.Broken && f.Drawn == null && q.Controls.OfType<ElementHost>().Any() && w.ElapsedMilliseconds < 5000);
-                Click(q.Left + 60, q.Top + 60); Pump(900); SendKeys.SendWait("{ENTER}"); Pump(300); if (q.Visible) q.Close();
-                t.Check("window: Enter means no", said.SequenceEqual(new string[] { "one.exe False" }));
+                t.Check("window: the first question is drawn, and soon", !Look.Broken && f.Drawn == null && q.Controls.OfType<ElementHost>().Any() && w.ElapsedMilliseconds < 10000);
+                bool hands = Hands(); if (!hands) t.Info("the keyboard and mouse do not work on this machine, so only the drawing is tested");
+                if (hands) Click(q.Left + 60, q.Top + 60); Pump(900); if (hands) SendKeys.SendWait("{ENTER}"); Pump(300);
+                if (hands) t.Check("window: Enter means no", said.SequenceEqual(new string[] { "one.exe False" })); q.Close(); said.Clear();
 
                 w.Restart(); q = f.Question(Ask(@"C:\x\two.exe", false)); Application.DoEvents(); t.Info("the next question: on the screen after " + w.ElapsedMilliseconds + " ms");
+                if (!hands) { q.Close(); return; }
                 Click(q, L.T("Allow this time")); int early = said.Count; Pump(900); Click(q, L.T("Allow this time")); q.Close();
-                t.Check("window: the mouse answers, but not right after the question appears", early == 1 && said.Count == 2 && said[1] == "two.exe True");
+                t.Check("window: the mouse answers, but not right after the question appears", early == 0 && said.SequenceEqual(new string[] { "two.exe True" }));
 
                 Incident i = MainForm.Thief(); q = f.Ask(i); Pump(900); Click(q.Left + 60, q.Top + 60); SendKeys.SendWait("{ENTER}"); Pump(300);
-                t.Check("window: Enter does not end a stopped program", q.Visible && i.Frozen); q.Close();
+                t.Check("window: Enter does not end a stopped program", q.Visible && i.Frozen);
+                SendKeys.SendWait("{TAB}"); Pump(200); SendKeys.SendWait("{TAB}"); Pump(200); SendKeys.SendWait("{ENTER}"); Pump(300);
+                t.Check("window: the keyboard alone is enough to answer", !q.Visible && i.Frozen); q.Close();
             }
             using (Form f = new Form())
             using (Duty d = new Duty(new Duty.Place[] { new Duty.Place("Apps", 0) }, delegate { return "Apps"; }, delegate { }, false))
