@@ -9,7 +9,7 @@ What Straznik defends against, what it does not, and how someone could attack St
 | A data stealer running with your normal rights | Notices the read of passwords, keys, wallets or many documents, and freezes the program before most of the data leaves. Tested. |
 | Ransomware running with your normal rights | Stops it after the first damaged files. Tested. |
 | An ordinary app that collects more than it says | Shows hidden modules, reads of computer identifiers and changes after updates. |
-| A program that wants to listen or watch | Asks you about every use of the camera and microphone. Tested with simulated devices only. |
+| A program that wants to listen or watch | Asks you about every use of the camera and microphone. Tested on every change with simulated devices, and by hand with a real camera and microphone. |
 
 ## Who we do not defend against
 
@@ -49,6 +49,8 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Put a link among the files that the installation takes over | Links and foreign files are skipped. |
 | Read your history from another account on the computer | Only you and administrators can read it in the installed copy. Tested. |
 | Pretend that Straznik is already running, so that it does not start | A real running copy is required, not just its name. Tested. |
+| Change the record of camera use that Windows keeps, to hide from Straznik | Straznik asks Windows directly who uses the devices. The record is only a second opinion. |
+| Make a question appear just when you click or type something else | A question takes no answer for the first 0.7 seconds, also when it was hidden under another one. Tested. |
 | Write a false record of camera use to get a service frozen | Services and parts of Windows are never frozen for that. |
 | Damage the files of Straznik so that it crashes on start | Damaged data is skipped. Tested with hundreds of damaged files. |
 | Send damaged Windows events, so that Straznik crashes | Tested with 60,000 damaged events: nothing outside the event is ever read. |

@@ -38,7 +38,7 @@ namespace Straznik
         private readonly System.Windows.Forms.Timer health = new System.Windows.Forms.Timer();
         private readonly ClipGuard clip = new ClipGuard();
         private readonly Dictionary<SensorAsk, Form> questions = new Dictionary<SensorAsk, Form>();
-        private SensorWatch watch;
+        private SensorWatch watch; private MicLock micLock;
         private bool begun, startHidden, admin = Sys.IsAdmin();
         private DateTime tamperTold = DateTime.MinValue;
         private readonly NotifyIcon tray = new NotifyIcon();
@@ -949,7 +949,9 @@ namespace Straznik
         }
 
         // ---- camera and microphone ----
-        private void SetSensors(int mode)
+        internal ListView SensorList { get { return sensors; } }         // for the test on real devices
+
+        internal void SetSensors(int mode)
         {
             StopSensors();
             Trust.Set("Sensors", mode);
@@ -961,10 +963,14 @@ namespace Straznik
                 int cams = Devices.Cameras().Count, mics = Devices.Microphones().Count;
                 int c = Devices.Disable(Devices.Cameras()), m = Devices.Disable(Devices.Microphones());
                 sensorInfo.Text = L.F("Turned off: cameras {0} of {1}, microphones {2} of {3}.", c, cams, m, mics);
+                if (m < mics) sensorInfo.Text += " " + L.T("The others are muted.");
+                micLock = new MicLock(delegate { Ui(MicTampered); });
                 return;
             }
             List<Microsoft.Win32.RegistryKey> hives = Consent.Hives();
-            watch = new SensorWatch(hives, Consent.Store, new RealHands(hives, Consent.Store, delegate { Ui(MicTampered); }), delegate(SensorAsk a) { Ui(delegate { OnSensor(a); }); });
+            LiveUses live = new LiveUses();
+            watch = new SensorWatch(hives, Consent.Store, live, new RealHands(hives, Consent.Store, live, delegate { Ui(MicTampered); }), delegate(SensorAsk a) { Ui(delegate { OnSensor(a); }); });
+            watch.Ready = delegate(LiveUses l) { if (!l.Camera || !l.Microphone) Ui(delegate { sensorInfo.Text = L.T("This Windows does not report every use directly, so a program may be stopped late or not at all. To be sure, turn the devices off."); }); };
             watch.Start();
             sensorInfo.Text = L.T("The microphone is muted. Straznik is watching both devices.");
         }
@@ -972,6 +978,7 @@ namespace Straznik
         private void StopSensors()
         {
             if (watch != null) { watch.Dispose(); watch = null; }
+            if (micLock != null) { micLock.Dispose(); micLock = null; }
             if (admin && Trust.Get("Sensors", 0) == 2) Devices.Recover();
         }
 
@@ -1011,7 +1018,13 @@ namespace Straznik
             if (a.State == AskState.Denied && a.Quiet) Alert(L.F("Denied again: {0}", a.Name), L.T("The program tried again within a minute of your refusal."));
         }
 
-        private Form Question(SensorAsk a)
+        // A question can appear right under the mouse, or be uncovered when the one above it closes. A click or a key meant for something else must not
+        // answer it, so for a moment nothing counts.
+        private int questionsChanged;
+        private bool TooSoon { get { return unchecked((uint)(Environment.TickCount - questionsChanged)) < 700; } }
+        internal Action<SensorAsk, bool> Answered;           // for tests
+
+        internal Form Question(SensorAsk a)
         {
             string path = a.Pids.Select(p => Sys.PathOf(p)).FirstOrDefault(p => p != null);
             Form f = new Form();
@@ -1020,20 +1033,21 @@ namespace Straznik
             Label l = new Label(); l.Dock = DockStyle.Fill; l.Padding = new Padding(16);
             string text = L.F(a.Use.Camera ? "{0} wants to use the camera." : "{0} wants to use the microphone.", a.Name) + "\r\n\r\n" + (path ?? a.Use.App) + "\r\n" + L.T("Signature") + ": " + Sys.Signature(path)
                 + "\r\n\r\n" + L.T(a.Frozen ? "The program is paused until you decide." : "This is a part of Windows or a protected program, so it was not paused.");
-            Button no = Setup(new Button(), L.T("Deny"), delegate { Answer(a, false); });
-            FlowLayoutPanel bar = Bar(Setup(new Button(), L.T("Allow this time"), delegate { Answer(a, true); }), no,
-                Setup(new Button(), L.T("End program"), delegate { foreach (int p in a.Pids) { string x = Sys.PathOf(p); if (x != null) Blocker.Kill(p, x); } Answer(a, false); }));
+            Button no = Setup(new Button(), L.T("Deny"), delegate { if (!TooSoon) Answer(a, false); });
+            FlowLayoutPanel bar = Bar(Setup(new Button(), L.T("Allow this time"), delegate { if (!TooSoon) Answer(a, true); }), no,
+                Setup(new Button(), L.T("End program"), delegate { if (TooSoon) return; foreach (int p in a.Pids) { string x = Sys.PathOf(p); if (x != null) Blocker.Kill(p, x); } Answer(a, false); }));
             bar.Dock = DockStyle.Bottom;
             f.Controls.Add(l); f.Controls.Add(bar); f.ActiveControl = no;        // an accidental Enter means no
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer(); t.Interval = 500;
             t.Tick += delegate { l.Text = text + "\r\n\r\n" + L.F("Without an answer it will be denied in {0} s.", Math.Max(0, SensorGate.AskSeconds - (int)(DateTime.Now - a.Asked).TotalSeconds)); };
             l.Text = text; t.Start();
-            f.FormClosed += delegate { t.Dispose(); if (a.State == AskState.Asking) Answer(a, false); };
-            f.Show();
+            f.FormClosing += delegate(object s, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing && a.State == AskState.Asking && TooSoon) e.Cancel = true; };
+            f.FormClosed += delegate { t.Dispose(); questionsChanged = Environment.TickCount; if (a.State == AskState.Asking) Answer(a, false); };
+            questionsChanged = Environment.TickCount; f.Show();
             return f;
         }
 
-        private void Answer(SensorAsk a, bool allow) { if (watch != null) watch.Answer(a, allow); }
+        private void Answer(SensorAsk a, bool allow) { if (Answered != null) Answered(a, allow); if (watch != null) watch.Answer(a, allow); }
 
         // ---- live view ----
         private void StartLive()

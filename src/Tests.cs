@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace Straznik
 {
@@ -34,6 +35,9 @@ namespace Straznik
         {
             if (a.Length < 4) return 3;
             string file = a[1], beat = a[2], mode = a[3];
+            int seconds; if (!int.TryParse(file, out seconds)) seconds = 240;
+            if (mode == "eye") return Spy.Watch(beat, seconds);
+            if (mode.StartsWith("ear", StringComparison.Ordinal)) return Spy.Listen(beat, seconds, int.Parse(mode.Substring(3)));     // ear-1: the microphone Windows prefers
             if (mode == "dll") return LoadLibraryW(Path.GetFileName(file)) == IntPtr.Zero && LoadLibraryW(file) != IntPtr.Zero ? 7 : 8;     // 7: not found by name, although it is there and works
             if (mode == "read") File.ReadAllBytes(file);
             else if (mode == "copy" || mode == "thief") File.Copy(file, beat + ".copy", true);
@@ -126,7 +130,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Rubbish(); Damaged(dir); Reporting(); Freezing(dir); FarAway(dir); Gate(); TwoSources(); Accident(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally
             {
@@ -509,6 +513,41 @@ namespace Straznik
             Check("gate: turning it off leaves nothing frozen or muted", !h.Muted && !h.Cut && h.Frozen.Count == 0);
         }
 
+        // A click meant for something else must not answer a question.
+        private static void Accident()
+        {
+            List<string> said = new List<string>();
+            using (MainForm f = new MainForm("--shot"))
+            {
+                f.Answered = delegate(SensorAsk x, bool allow) { said.Add(x.Name + " " + allow); x.State = allow ? AskState.Allowed : AskState.Denied; };
+                Func<string, Form> ask = delegate(string app) { SensorAsk a = new SensorAsk(); a.Use = new SensorUse(); a.Use.App = app; a.Pids = new List<int>(); a.Asked = DateTime.Now; return f.Question(a); };
+                Action<Form> press = delegate(Form q) { q.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().First(b => b.Text == L.T("Allow this time")).PerformClick(); };
+                Form one = ask(@"C:\one.exe"), two = ask(@"C:\two.exe");
+                press(two); two.Close();
+                Check("question: a click right after it appears does not count", said.Count == 0 && two.Visible);
+                Thread.Sleep(750); press(two); two.Close(); press(one); one.Close();
+                Check("question: a double click does not answer the next one", said.Count == 1 && said[0] == "two.exe True" && one.Visible && !two.Visible);
+                Thread.Sleep(750); one.Close();
+                Check("question: closing it later means no", said.Count == 2 && said[1] == "one.exe False");
+            }
+        }
+
+        // Two sources: what Windows says now, and its record in the registry.
+        private static void TwoSources()
+        {
+            Func<string, bool, long, SensorUse> use = delegate(string app, bool cam, long from) { SensorUse u = new SensorUse(); u.App = app; u.Camera = cam; u.Start = from; return u; };
+            DateTime since = T0.ToUniversalTime(), now = since.AddMinutes(5); long start = since.AddMinutes(4).ToFileTimeUtc(); Dictionary<string, DateTime> alone = new Dictionary<string, DateTime>();
+            List<SensorUse> none = new List<SensorUse>(), live = new List<SensorUse> { use(@"C:\Store\cam.exe", true, start) }, rec = new List<SensorUse> { use("Camera_abc", true, start), use(@"C:\x\old.exe", true, 5) };
+            Func<string, string> path = delegate(string a) { return a == "Camera_abc" ? @"C:\Store\cam.exe" : a; };
+            Check("two sources: one use gives one question", LiveUses.Merge(live, rec, alone, true, true, since, now, path).Count == 1);
+            Check("two sources: the record alone counts after two seconds", LiveUses.Merge(none, rec, alone, true, true, since, now, path).Count == 0 && LiveUses.Merge(none, rec, alone, true, true, since, now.AddSeconds(1), path).Count == 0
+                && LiveUses.Merge(none, rec, alone, true, true, since, now.AddSeconds(2.1), path).Single().App == "Camera_abc");
+            LiveUses.Merge(none, none, alone, true, true, since, now.AddSeconds(3), path);
+            Check("two sources: a record that ends in time is only late", alone.Count == 0);
+            Check("two sources: where Windows does not answer, the record counts at once", LiveUses.Merge(none, rec, alone, false, true, since, now, path).Count == 2);
+            LiveUses real = new LiveUses(); real.Open(); real.Dispose(); t.Info("Windows reports the use of cameras: " + real.Camera + ", of microphones: " + real.Microphone);
+        }
+
         // The real registry watcher and real freezing, on a test key and our own process. Microphones are not touched.
         private sealed class HalfHands : ISensorHands
         {
@@ -528,9 +567,9 @@ namespace Straznik
             File.Copy(Process.GetCurrentProcess().MainModule.FileName, exe);
             using (Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key + @"\microphone\NonPackaged")) { }
             List<Microsoft.Win32.RegistryKey> hives = new List<Microsoft.Win32.RegistryKey> { Microsoft.Win32.Registry.CurrentUser };
-            HalfHands h = new HalfHands(); h.Real = new RealHands(hives, key, null);
+            HalfHands h = new HalfHands(); h.Real = new RealHands(hives, key, null, null);
             SensorAsk got = null; ManualResetEvent asked = new ManualResetEvent(false);
-            SensorWatch w = new SensorWatch(hives, key, h, delegate(SensorAsk a) { if (a.State == AskState.Asking) { got = a; asked.Set(); } });
+            SensorWatch w = new SensorWatch(hives, key, null, h, delegate(SensorAsk a) { if (a.State == AskState.Asking) { got = a; asked.Set(); } });
             try
             {
                 w.Start(); Thread.Sleep(300);
@@ -601,6 +640,15 @@ namespace Straznik
             Access x = get("recorder.exe", "camera"); x.Program = Prog("recorder.exe", true, false); bool fine = AccessList.Doubt(x, now) == null;
             x.Program = Prog("recorder.exe", false, false); bool unknown = AccessList.Doubt(x, now) != null; x.Program = Prog("recorder.exe", true, true);
             Check("permissions: an unsigned program or one from Downloads is worth checking, a signed one is not", fine && unknown && AccessList.Doubt(x, now) != null);
+
+            List<Access> late = new List<Access>();
+            try
+            {
+                set("webcam", "Allow", null, null); set(@"webcam\Old.App_abc", "Allow", now.AddDays(-200).ToFileTimeUtc(), now.AddDays(-200).ToFileTimeUtc()); set(@"webcam\New.App_abc", "Allow", null, null);
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key)) AccessList.FromConsent(late, k);
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); }
+            Check("permissions: when Windows stopped keeping the record, nothing is called unused", late.Count == 2 && late.All(a => AccessList.Doubt(a, now) == null && a.Last == DateTime.MinValue));
 
             string store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
             Check("permissions: a program inside a Store package counts as signed, a similar folder does not", Facts.OfFile(Path.Combine(store, @"Some.App_1.0_x64__abc\app.exe")).Signed && !Facts.OfFile(store + @"Fake\app.exe").Signed && !Facts.OfFile(Path.Combine(dir, @"WindowsApps\app.exe")).Signed);
@@ -1181,6 +1229,7 @@ namespace Straznik
                 if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); Hearing(t, dir); }
                 if (all || part == "defender") { any = true; AskingDefender(t, dir); }
                 if (all || part == "install") { any = true; Installing(t); }
+                if (part == "devices" || part == "devices-off") { any = true; RealDevices.Run(t, dir, part == "devices-off"); }                   // never together with the others: it needs a real camera
                 if (!any) t.Check("unknown part: " + part, false);
             }
             catch (Exception ex) { t.Check("exception: " + ex, false); }

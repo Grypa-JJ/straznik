@@ -7,8 +7,10 @@
 - **Works with Microsoft Defender:** checks a suspicious program, shows the state of Windows protection and turns on what is off, one setting at a time.
 - **Reports in plain words,** with facts and guesses kept apart, and a copy without names that you can share.
 - More tricks of thieves are closed, among them archives, slow reading, hidden browsers and restarting a program or a script. [THREAT_MODEL.md](THREAT_MODEL.md) lists them, with the ones that still work.
+- **The camera and microphone lock works on new versions of Windows 11.** It used to rely on a record that these versions no longer write, so it never asked. Now Windows itself reports who uses the devices, before the first picture.
+- **Turning the devices off completely now works for microphones too.** Until now programs could go on listening.
 - **Safer itself:** loads libraries only from Windows folders, keeps your history away from other users of the computer and survives damaged files.
 
-**Not verified yet:** the camera and microphone lock was tested with simulated devices only. Please report how it works on your computer.
+**Not verified yet:** the camera and microphone lock was tested with real devices on one computer only. Please report how it works on yours.
 
 The file is not signed with a paid certificate, so Windows may warn that the publisher is unknown. It was built from this source code by GitHub Actions; you can check that with `gh attestation verify Straznik.exe --repo Grypa-JJ/straznik`.

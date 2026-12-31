@@ -44,7 +44,9 @@ namespace Straznik
             Application.SetCompatibleTextRenderingDefault(false);
             L.LoadSaved();
             if (mode != "--shot" && !OnlyOne(mode)) return 0;
-            if (!Sys.IsAdmin() || mode.Length == 0) try { MicCover.Recover(); } catch (System.Runtime.InteropServices.COMException) { }
+            // After a crash. A microphone that was turned off stays off even after a restart of Windows.
+            try { if (!Sys.IsAdmin() || mode.Length == 0) MicCover.Recover(); if (!Sys.IsAdmin()) Devices.Recover(); }
+            catch (System.Runtime.InteropServices.COMException) { } catch (UnauthorizedAccessException) { } catch (IOException) { }
             MainForm f = new MainForm(mode);
             if (mode == "--shot" && Opt(args, "--tab") == "review")
             {

@@ -94,6 +94,13 @@ namespace Straznik
             catch (IOException) { return true; } catch (UnauthorizedAccessException) { return true; }
         }
 
+        // Newer versions of Windows 11 keep this record somewhere else and leave the old one behind. Then nothing can be said about the last use.
+        private static void ForgetOldRecord(List<Access> r, DateTime now)
+        {
+            if (r.Any(x => (now - x.Last).TotalDays < 14)) return;
+            foreach (Access x in r) { x.Records = false; x.Last = DateTime.MinValue; }
+        }
+
         public static void FromConsent(List<Access> r, RegistryKey store)
         {
             foreach (string[] c in Caps)
@@ -127,6 +134,7 @@ namespace Straznik
                             }
                     }
                 }
+            ForgetOldRecord(r, DateTime.Now);
         }
 
         private static bool Records(string cap) { return cap == "webcam" || cap == "microphone" || cap == "location"; }

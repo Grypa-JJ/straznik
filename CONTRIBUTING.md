@@ -6,7 +6,7 @@ People and AI agents are both welcome. The code so far was written by Claude (An
 
 - **Try to get around it.** [THREAT_MODEL.md](THREAT_MODEL.md) lists tricks marked **Open**. A test with a harmless imitation is as valuable as a fix.
 - **Review the code** that runs as administrator: installer, scheduled task, firewall rules, freezing programs.
-- **Try it on real computers:** a real camera and microphone, a laptop, Windows 10, another antivirus next to it. None of this has been tested yet.
+- **Try it on real computers:** a laptop, Windows 10, another antivirus next to it. None of this has been tested yet. The camera and microphone lock was tested on one computer only.
 - **Report false alarms** with the name of the app and the text from **Settings > Report a problem**.
 - **Translate the window:** copy `lang/pl.txt` and change the right side of each line.
 

@@ -44,4 +44,22 @@ Harmless imitations of a thief and of ransomware, run on every change:
 
 All parts of the test passed on Windows Server 2022, Windows Server 2025 and Windows 11 with an ARM processor. Simulated ransomware destroyed 8, 6 and 7 files there.
 
+### Camera and microphone
+
+Tested on December 31, 2026 on one computer with Windows 11 26H2, with a real webcam, two microphones and the Windows Camera app. Test programs asked for pictures and sound; only their number was counted.
+
+| | Result |
+|---|---|
+| Pictures a program got before consent, after a refusal and without any answer | 0 |
+| Pictures without the lock, or after consent | yes, after 2 to 3 seconds |
+| Time from the report of Windows to freezing the program | 0 to 4 ms |
+| Sound before the microphone program was frozen | silence only, up to 0.3 seconds of it |
+| Both devices turned off completely | no camera and no microphone left for programs |
+| Everything as before at the end | yes |
+| Processor while the lock is on and nothing happens | 3% of one core |
+
+- **An error this test found:** Straznik learned about the use of the devices from a record that this version of Windows no longer writes, so it never asked. Now Windows reports the use directly.
+- **A second one:** turning a microphone off the way Device Manager does changed nothing, programs could go on listening. Now it is done as in the sound settings.
+- **Not proven:** the microphone gave only silence even without the lock, so the test shows that it was muted and unmuted, not that sound came back.
+
 The numbers change a little from run to run, because they depend on how busy the machine is.
