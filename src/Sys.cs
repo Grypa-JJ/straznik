@@ -92,6 +92,9 @@ namespace Straznik
             finally { CloseHandle(h); }
         }
 
+        // C:\folder\file, nothing relative and nothing on the network.
+        public static bool IsFullPath(string p) { return p != null && p.Length > 3 && p[1] == ':' && p[2] == '\\' && char.IsLetter(p[0]) && p.IndexOfAny(Path.GetInvalidPathChars()) < 0; }
+
         public static bool IsElevated(int pid)
         {
             IntPtr h = OpenProcess(0x1000, false, pid), t;
@@ -428,6 +431,19 @@ namespace Straznik
                 string n = r.Name as string;
                 if (n != null && n.StartsWith(Prefix, StringComparison.Ordinal) && (bool)r.Enabled) res.Add((string)r.ApplicationName);
             }
+            return res;
+        }
+
+        // Programs that Windows Firewall lets accept connections from other computers.
+        public static List<string> Listening()
+        {
+            List<string> res = new List<string>();
+            foreach (dynamic r in Policy().Rules)
+                if ((bool)r.Enabled && (int)r.Direction == 1 && (int)r.Action == 1)
+                {
+                    string f = r.ApplicationName as string;
+                    if (!string.IsNullOrEmpty(f) && !f.Equals("System", StringComparison.OrdinalIgnoreCase)) res.Add(Environment.ExpandEnvironmentVariables(f));
+                }
             return res;
         }
 

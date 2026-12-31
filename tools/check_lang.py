@@ -40,13 +40,13 @@ for f in sorted((root / "src").glob("*.cs")):
     if f.name == "Tests.cs":
         continue
     src = f.read_text(encoding="utf-8-sig")
-    for m in re.finditer(r"\bL\.[TF]\(", src):
+    for m in re.finditer(r"\bL\.[TFN]\(", src):
         for lit in LITERAL.findall(first_argument(src, m.end())):
             add(lit)
     for m in re.finditer(r"SetupList\(\w+, (.*?)\);", src):
         for lit in LITERAL.findall(m.group(1)):
             add(lit)
-    for m in re.finditer(r'new Sensitive\(Kind\.\w+, "([^"]+)"|\bAdd\(r, "([^"]+)"|Line\("([^"]+)"|\? "(service)" : "(driver)"|NeedAdmin\("[^"]+", "([^"]+)"|History\.Add\(i, i\.Frozen \? "([^"]+)" : "([^"]+)"', src):
+    for m in re.finditer(r'new Sensitive\(Kind\.\w+, "([^"]+)"|\bAdd\(r, "([^"]+)"|\bLine\("([^"]+)"|\? "(service)" : "(driver)"|NeedAdmin\("[^"]+", "([^"]+)"|History\.Add\(i, i\.Frozen \? "([^"]+)" : "([^"]+)"', src):
         for lit in filter(None, m.groups()):
             add(lit)
 used |= {"green", "yellow", "red"}

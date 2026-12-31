@@ -41,6 +41,9 @@ namespace Straznik
 
         public static Dictionary<string, string> All { get { return map; } }
 
+        // Marks a text that is translated later, where it is shown. tools/check_lang.py looks for it.
+        public static string N(string text) { return text; }
+
         public static string T(string s)
         {
             string r;

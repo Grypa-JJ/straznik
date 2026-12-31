@@ -438,6 +438,8 @@ namespace Straznik
         public int Restarts;
         public string LastError = "none";
         public string Diagnostics { get { return "copies followed: " + hotFiles.Count + ", program starts seen: " + procs.Count + ", last error: " + LastError; } }
+        public Activity Log;                // what every program does, for the app card
+        private readonly Dictionary<int, string> programs = new Dictionary<int, string>();
         public Action<string> Trouble;      // protection stopped and was restarted, or could not be restarted
 
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
@@ -538,8 +540,8 @@ namespace Straznik
         {
             switch (i.W)
             {
-                case What.Read: engine.Read(i.Pid, i.Text, i.S, now); break;
-                case What.Send: engine.Send(i.Pid, i.N, i.Text, now); break;
+                case What.Read: engine.Read(i.Pid, i.Text, i.S, now); Note(i, now); break;
+                case What.Send: engine.Send(i.Pid, i.N, i.Text, now); Note(i, now); break;
                 case What.Change: engine.Change(i.Pid, i.Text, now); break;
                 case What.Wrote: engine.Wrote(i.Pid, i.Text, now); break;
                 case What.Copy: engine.ReadCopy(i.Pid, i.Text, now); break;
@@ -551,8 +553,23 @@ namespace Straznik
                     if (RemoteControl(cmd))
                         engine.Read(i.N, i.Text, new Sensitive(Kind.Remote, Path.GetFileName(i.Text)), now);
                     break;
-                case What.Start: engine.Started(i.Pid); break;
+                case What.Start: engine.Started(i.Pid); programs.Remove(i.Pid); break;
             }
+        }
+
+        private void Note(Item i, DateTime now)
+        {
+            if (Log == null) return;
+            string p, host;
+            if (!programs.TryGetValue(i.Pid, out p))
+            {
+                Proc q; p = procs.TryGetValue(i.Pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : Sys.PathOf(i.Pid);
+                if (p != null && p.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase)) p = null;      // parts of Windows have no card
+                if (programs.Count > 5000) programs.Clear();
+                programs[i.Pid] = p;
+            }
+            if (p == null) return;
+            if (i.W == What.Read) Log.Read(p, i.S, now); else Log.Sent(p, names.TryGetValue(i.Text, out host) ? host : i.Text, i.N, now);
         }
 
         // A browser without a window sends whatever the program that started it wants, so its traffic counts for that program.

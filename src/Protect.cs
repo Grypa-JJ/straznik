@@ -56,7 +56,8 @@ namespace Straznik
             f.CheckedAt = DateTime.UtcNow;
             f.Path = path; f.File = Path.GetFileName(path);
             f.Script = Scripts.Contains(f.File);
-            f.Signature = signature;
+            // Files of a Store app carry no signature of their own: Windows checked the whole package, and only Windows can write to that folder.
+            f.Signature = !signature.StartsWith("valid", StringComparison.Ordinal) && Under(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps")) ? "valid: app package" : signature;
             f.Signed = f.Signature.StartsWith("valid", StringComparison.Ordinal);
             f.Microsoft = f.Signature.StartsWith("valid: Microsoft ", StringComparison.Ordinal);
             bool inWindows = Under(path, Sys.WindowsDir);

@@ -122,7 +122,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -553,6 +553,67 @@ namespace Straznik
             now.Add("startup entry\tevil\tC:\\x.exe");
             Check("autostart: a new entry is reported once", Autostart.Added(now, false).Count == 1 && Autostart.Added(now, false).Count == 0);
             Check("autostart: the administrator's longer list is not all new", Autostart.Added(now.Concat(new string[] { "scheduled task\ta\tb" }).ToList(), true).Count == 0);
+        }
+
+        // Permissions, read from a test key that looks like the one Windows keeps.
+        private static void Rights(string dir)
+        {
+            string key = @"Software\StraznikTest\" + Guid.NewGuid().ToString("N"), exe = Path.Combine(dir, "recorder.exe"); File.WriteAllText(exe, "x");
+            DateTime now = DateTime.Now; List<Access> r = new List<Access>();
+            Action<string, string, object, object> set = delegate(string sub, string value, object start, object stop)
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key + "\\" + sub))
+                {
+                    if (value != null) k.SetValue("Value", value);
+                    if (start != null) { k.SetValue("LastUsedTimeStart", start, Microsoft.Win32.RegistryValueKind.QWord); k.SetValue("LastUsedTimeStop", stop, Microsoft.Win32.RegistryValueKind.QWord); }
+                }
+            };
+            try
+            {
+                set("webcam", "Allow", null, null); set(@"webcam\Old.App_abc", "Allow", now.AddDays(-200).ToFileTimeUtc(), now.AddDays(-200).ToFileTimeUtc()); set(@"webcam\New.App_abc", "Allow", now.AddDays(-2).ToFileTimeUtc(), 0L);
+                set(@"webcam\No.App_abc", "Deny", null, null); set(@"webcam\Silent.App_abc", null, null, null); set(@"webcam\Part.Of.Windows_cw5n1h2txyewy", "Allow", null, null);
+                set(@"webcam\NonPackaged", "Allow", null, null); set(@"webcam\NonPackaged\" + exe.Replace('\\', '#'), null, now.AddHours(-1).ToFileTimeUtc(), now.ToFileTimeUtc()); set(@"webcam\NonPackaged\C:#gone#x.exe", null, 5L, 6L);
+                set("contacts", "Deny", null, null); set(@"contacts\New.App_abc", "Allow", null, null); set(@"pictures", "Allow", null, null);
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key)) AccessList.FromConsent(r, k);
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); }
+            Func<string, string, Access> get = delegate(string app, string what) { return r.FirstOrDefault(a => a.App == app && a.What == what); };
+            Check("permissions: Store apps with their own decision and ordinary programs are listed", r.Count == 6 && get("New.App", "camera").Allowed && !get("No.App", "camera").Allowed && get("recorder.exe", "camera").State.Contains("ordinary"));
+            Check("permissions: a switch turned off for everyone wins", !get("New.App", "contacts").Allowed && get("New.App", "contacts").State == "turned off for all apps");
+            Check("permissions: the last use is read, also while the device is in use", (now - get("New.App", "camera").Last).TotalDays < 2.1 && (now - get("recorder.exe", "camera").Last).TotalMinutes < 1);
+            Check("permissions: unused for 200 days is worth checking, used 2 days ago is not", AccessList.Doubt(get("Old.App", "camera"), now) != null && AccessList.Doubt(get("New.App", "camera"), now) == null);
+            Check("permissions: parts of Windows and denied permissions raise no doubts", AccessList.Doubt(get("Part.Of.Windows", "camera"), now) == null && AccessList.Doubt(get("No.App", "camera"), now) == null);
+            Access x = get("recorder.exe", "camera"); x.Program = Prog("recorder.exe", true, false); bool fine = AccessList.Doubt(x, now) == null;
+            x.Program = Prog("recorder.exe", false, false); bool unknown = AccessList.Doubt(x, now) != null; x.Program = Prog("recorder.exe", true, true);
+            Check("permissions: an unsigned program or one from Downloads is worth checking, a signed one is not", fine && unknown && AccessList.Doubt(x, now) != null);
+
+            string store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+            Check("permissions: a program inside a Store package counts as signed, a similar folder does not", Facts.OfFile(Path.Combine(store, @"Some.App_1.0_x64__abc\app.exe")).Signed && !Facts.OfFile(store + @"Fake\app.exe").Signed && !Facts.OfFile(Path.Combine(dir, @"WindowsApps\app.exe")).Signed);
+            string spaced = Path.Combine(dir, "my app"); Directory.CreateDirectory(spaced); spaced = Path.Combine(spaced, "a b.exe"); File.WriteAllText(spaced, "x");
+            Environment.SetEnvironmentVariable("STRAZNIK_TEST", dir);
+            Check("permissions: the program is found in a startup command", AccessList.ProgramOf("\"" + spaced + "\" --hidden") == spaced && AccessList.ProgramOf(spaced + " /x") == spaced && AccessList.ProgramOf(@"\??\" + spaced) == spaced
+                && AccessList.ProgramOf(@"%STRAZNIK_TEST%\my app\a b.exe") == spaced && AccessList.ProgramOf("a b.exe") == null && AccessList.ProgramOf(@"C:\no\such.exe /x") == null && AccessList.ProgramOf(null) == null && AccessList.ProgramOf("\"") == null);
+            Environment.SetEnvironmentVariable("STRAZNIK_TEST", null);
+            r.Clear(); AccessList.FromAutostart(r, new string[] { "startup entry\tMy app\t\"" + spaced + "\" -x", "startup entry\tAgain\t" + spaced, "service\tPart of Windows\t" + Path.Combine(Environment.SystemDirectory, "svchost.exe") + " -k", "broken" });
+            Check("permissions: each autostart program is listed once, parts of Windows are not", r.Count == 1 && r[0].Name == "My app" && r[0].Path == spaced);
+        }
+
+        // What the app card remembers.
+        private static void Acts()
+        {
+            Activity a = new Activity(); Sensitive pass = FileRules.Classify(ChromeLogins);
+            a.Read(@"C:\Apps\One\one.exe", pass, T0); a.Read(@"C:\Apps\One\sub\helper.exe", pass, T0.AddDays(1)); a.Sent(@"C:\Apps\One\one.exe", "example.com", 1000, T0); a.Sent(@"C:\Apps\One\one.exe", "example.org", 3000, T0);
+            a.Sent(@"C:\Apps\One Two\x.exe", "example.net", 5, T0); a.Sent(@"C:\Chrome\chrome.exe", "private.example", 700, T0);
+            List<Activity.Row> one = a.In(@"C:\Apps\One");
+            Check("activity: programs of one app are added up, a similar folder is not", one.Count == 4 && one[0].Count == 2 && one[0].First == T0 && one[0].Last == T0.AddDays(1) && one.Single(r => r.What == "s:").Count == 4000);
+            Check("activity: for browsers only the amount is kept, never the addresses", a.In(@"C:\Chrome").Count == 1 && a.In(@"C:\Chrome")[0].What == "s:");
+            for (int i = 0; i < 1000; i++) a.Sent(@"C:\Many\m.exe", "host" + i, 10, T0);
+            Check("activity: the number of addresses is limited, the total stays right", a.In(@"C:\Many").Count <= 151 && a.In(@"C:\Many").Single(r => r.What == "s:").Count == 10000 && a.In(@"C:\Many").Where(r => r.What.Length > 2).Sum(r => r.Count) == 10000);
+            Activity n = new Activity(); n.Read(@"C:\Apps\One\one.exe", pass, DateTime.Now); n.Save(); File.AppendAllText(Path.Combine(Store.Dir, "activity.tsv"), "damaged\tline\r\nC:\\o.exe\ts:\t5\t2001-01-01 00:00:00\t2001-01-01 00:00:00\r\n");
+            Activity back = new Activity(); back.Load();
+            Check("activity: saved and read back, damaged and old lines are skipped", back.In(@"C:\Apps\One").Count == 1 && back.In("C:").Count == 1);
+            Check("activity: the file holds no file names", !File.ReadAllText(Path.Combine(Store.Dir, "activity.tsv")).Contains("Login Data"));
+            back.Forget(); Check("activity: it can be deleted", back.In("C:").Count == 0 && !File.Exists(Path.Combine(Store.Dir, "activity.tsv")));
         }
 
         // Attacks on Straznik itself.

@@ -28,6 +28,8 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 |---|---|---|
 | **App scan** | Looks for encrypted files whose contents cannot be checked (also inside `app.asar`), for code that reads many kinds of computer data, and for known anti-fraud services. | no |
 | **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
+| **App card** | Shows for each app what it can do and what it did: which kinds of sensitive files it read, how much it sent and where. Every line says whether it is a fact or a guess. | partly |
+| **Permissions** | Lists which programs may use the camera, microphone, location, screen capture and more, which start with Windows, run as a service, accept connections or have administrator rights, and marks the ones worth checking. | partly |
 | **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data, and programs that encrypt your files. Freezes high-risk programs and writes a report explaining why. | yes |
 | **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
 | **Decoy files** | Two hidden files in Documents that no program needs. Whoever opens them is searching your files. | yes |
@@ -52,6 +54,14 @@ This is off at first. Choose **Ask me every time** in the Camera and microphone 
 There is also a mode that turns the devices off completely, like Device Manager does, for as long as Straznik is running. Devices you turned off yourself stay off.
 
 Permission is given to a program, not to a website: if you allow your browser, Straznik cannot tell which page is using the camera. The browser asks about that itself.
+
+### App card and permissions
+
+Straznik only shows these lists. To change something, open the right page of Windows Settings from there.
+
+- Ordinary programs can read all your files without any permission, and Windows has one common camera, microphone and location switch for all of them. Only apps from the Microsoft Store have a switch of their own.
+- A line is marked as worth checking when the author of the program is unknown, the program runs from Downloads or a temporary folder, or a Store app has not used the camera, microphone or location for more than 90 days. That is a guess, not proof of anything.
+- What apps did is recorded only while file protection is on, and kept for 90 days on your computer: kinds of files, addresses and amounts, never file names. For browsers only the amount is kept, because the addresses would be your browsing history. You can delete the record in Settings.
 
 ### Scan ratings
 
