@@ -122,7 +122,7 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
             finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
             return t.Finish(outFile);
@@ -649,6 +649,37 @@ namespace Straznik
             Check("defender: another antivirus in charge is not a mistake", Defender.Items(new Dictionary<string, object>(), true).Count == 1);
         }
 
+        // Taking autostart away and giving it back, in test keys and a test folder.
+        private static void Taking(string dir)
+        {
+            string key = @"Software\StraznikTest\" + Guid.NewGuid().ToString("N"), folder = Path.Combine(dir, "startup"), exe = Path.Combine(dir, "tool.exe"), other = Path.Combine(dir, "other.exe"), link = Path.Combine(folder, "thing.cmd");
+            Directory.CreateDirectory(folder); File.WriteAllText(exe, "x"); File.WriteAllText(other, "x"); File.WriteAllText(link, "rem");
+            Microsoft.Win32.RegistryKey cu = Microsoft.Win32.Registry.CurrentUser; TakeAway.Place record = TakeAway.Record; TakeAway.Place[] runs = TakeAway.Runs; string start = TakeAway.StartupFolder;
+            TakeAway.Record = new TakeAway.Place(cu, key + "\\Taken"); TakeAway.Runs = new TakeAway.Place[] { new TakeAway.Place(cu, key + "\\Run"), new TakeAway.Place(cu, key + "\\Missing") }; TakeAway.StartupFolder = folder;
+            Environment.SetEnvironmentVariable("STRAZNIK_TEST", dir);
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = cu.CreateSubKey(key + "\\Run"))
+                {
+                    k.SetValue("Tool", @"""%STRAZNIK_TEST%\tool.exe"" /tray", Microsoft.Win32.RegistryValueKind.ExpandString); k.SetValue("Other", other);
+                    List<Access> l = new List<Access>(); AccessList.FromAutostart(l, new string[] { "startup entry\tTool\t" + exe, "startup folder\tthing.cmd\t" + link, "service\tSrv\t" + other });
+                    Access tool = l[0], thing = l[1], service = l[2];
+                    Check("taking: autostart can be taken away, services and Store apps cannot", TakeAway.Can(tool) && TakeAway.Can(thing) && !TakeAway.Can(service) && !TakeAway.Can(null));
+                    Check("taking: only the entry of this program disappears", TakeAway.Take(tool) == 1 && k.GetValue("Tool") == null && k.GetValue("Other") != null && TakeAway.All().Count == 1);
+                    Check("taking: it is given back exactly as it was", TakeAway.GiveBack(TakeAway.All()[0]) && k.GetValueKind("Tool") == Microsoft.Win32.RegistryValueKind.ExpandString
+                        && (string)k.GetValue("Tool", null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) == @"""%STRAZNIK_TEST%\tool.exe"" /tray" && TakeAway.All().Count == 0);
+                    TakeAway.Take(tool); k.SetValue("Tool", "newer"); TakeAway.GiveBack(TakeAway.All()[0]);
+                    Check("taking: a newer entry with the same name is not overwritten", (string)k.GetValue("Tool") == "newer");
+                    Check("taking: a file from the startup folder comes back too", TakeAway.Take(thing) == 1 && !File.Exists(link) && TakeAway.GiveBack(TakeAway.All()[0]) && File.ReadAllText(link) == "rem");
+                    k.SetValue("Tool", exe); k.SetValue("Other", other); string[] added = { "startup entry\tTool\t" + exe, "startup entry\tOther\t" + other };
+                    Check("taking: the automatic mode leaves trusted programs alone", TakeAway.TakeNew(added, delegate { return true; }).Count == 0);
+                    List<Access> auto = TakeAway.TakeNew(added, delegate { return false; });
+                    Check("taking: the automatic mode takes a new unknown program, but not one you gave back before", auto.Count == 1 && auto[0].Path == other && k.GetValue("Other") == null && k.GetValue("Tool") != null);
+                }
+            }
+            finally { TakeAway.Record = record; TakeAway.Runs = runs; TakeAway.StartupFolder = start; Environment.SetEnvironmentVariable("STRAZNIK_TEST", null); cu.DeleteSubKeyTree(key, false); }
+        }
+
         // Attacks on Straznik itself.
         private static void OwnSafety(string dir)
         {
@@ -866,7 +897,7 @@ namespace Straznik
                 if (all || part == "browser") { any = true; Browser(t, dir); }
                 if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
                 if (all || part == "health") { any = true; Health(t, dir, fake); }
-                if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); }
+                if (all || part == "system") { any = true; t.Check("system: administrator rights of a process are recognised", Sys.IsElevated(Process.GetCurrentProcess().Id) && Process.GetProcessesByName("services").All(p => Sys.IsService(p.Id))); FakeWindows(t); LiveView(t); KeepBlocked(t, dir); Hearing(t, dir); }
                 if (all || part == "defender") { any = true; AskingDefender(t, dir); }
                 if (all || part == "install") { any = true; Installing(t); }
                 if (!any) t.Check("unknown part: " + part, false);
@@ -1066,6 +1097,23 @@ namespace Straznik
                     t.Info("files lost before it was stopped: " + hit + " of 300");
                 }
                 finally { Finish(exe, p); }
+        }
+
+        // Incoming connections of one program: taken away and given back.
+        private static void Hearing(Checks t, string dir)
+        {
+            string exe = Path.Combine(dir, "listener.exe"), name = "straznik-test-" + Guid.NewGuid().ToString("N"); File.WriteAllText(exe, "x");
+            dynamic all = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true))).Rules, r = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true));
+            r.Name = name; r.ApplicationName = exe; r.Direction = 1; r.Action = 1; r.Enabled = true; all.Add(r);
+            TakeAway.Place was = TakeAway.Record; string key = @"Software\StraznikTest\" + name; TakeAway.Record = new TakeAway.Place(Microsoft.Win32.Registry.CurrentUser, key);
+            try
+            {
+                bool before = Firewall.Listening().Contains(exe, StringComparer.OrdinalIgnoreCase); Access a = new Access(); a.Path = exe; a.What = AccessList.Listens; a.State = "";
+                t.Check("connections: a program that may accept them is listed", before);
+                t.Check("connections: taken away", TakeAway.Take(a) == 1 && !Firewall.Listening().Contains(exe, StringComparer.OrdinalIgnoreCase));
+                t.Check("connections: given back", TakeAway.GiveBack(TakeAway.All()[0]) && Firewall.Listening().Contains(exe, StringComparer.OrdinalIgnoreCase));
+            }
+            finally { all.Remove(name); TakeAway.Record = was; Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key + "Never", false); }
         }
 
         // Only on a throwaway machine: it writes the harmless file every antivirus reacts to and changes Windows settings.

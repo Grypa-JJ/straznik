@@ -29,7 +29,7 @@ In December 2026, researchers found an encrypted file called `umber-finch.bin` i
 | **App scan** | Looks for encrypted files whose contents cannot be checked (also inside `app.asar`), for code that reads many kinds of computer data, and for known anti-fraud services. | no |
 | **Watching** | Scans the apps you tick again after every update and tells you when something suspicious was added. | no |
 | **App card** | Shows for each app what it can do and what it did: which kinds of sensitive files it read, how much it sent and where. It also marks what is new since the last update. Every line says whether it is a fact or a guess. | partly |
-| **Permissions** | Lists which programs may use the camera, microphone, location, screen capture and more, which start with Windows, run as a service, accept connections or have administrator rights, and marks the ones worth checking. | partly |
+| **Permissions** | Lists which programs may use the camera, microphone, location, screen capture and more, which start with Windows, run as a service, accept connections or have administrator rights, and marks the ones worth checking. Takes away autostart and incoming connections, with a way back. | partly |
 | **Windows protection** | Shows whether Microsoft Defender works, how old its definitions are and which protections are turned off, and turns on controlled folder access, blocking of unwanted apps and network protection. | to change something |
 | **File protection** | Notices programs that read saved passwords, keys, wallets or your documents and then send data, and programs that encrypt your files. Freezes high-risk programs and writes a report explaining why. | yes |
 | **Camera and microphone** | Every use has to be allowed by you, every time. | yes |
@@ -58,7 +58,10 @@ Permission is given to a program, not to a website: if you allow your browser, S
 
 ### App card and permissions
 
-Straznik only shows these lists. To change something, open the right page of Windows Settings from there.
+Straznik can take away two things from a single program: starting with Windows and accepting connections from the network. The program itself stays, and everything can be given back exactly as it was. For the rest, the list opens the right page of Windows Settings.
+
+If you turn it on, Straznik also takes autostart away by itself from new programs that have no valid signature or run from Downloads or a temporary folder. It tells you each time and never does it again to a program you gave it back to.
+
 
 - Ordinary programs can read all your files without any permission, and Windows has one common camera, microphone and location switch for all of them. Only apps from the Microsoft Store have a switch of their own.
 - A line is marked as worth checking when the author of the program is unknown, the program runs from Downloads or a temporary folder, or a Store app has not used the camera, microphone or location for more than 90 days. That is a guess, not proof of anything.

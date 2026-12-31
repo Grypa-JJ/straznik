@@ -21,14 +21,14 @@ namespace Straznik
         private readonly Button btnScan = new Button(), btnScanAll = new Button(), btnBlock = new Button(), btnRefresh = new Button(), btnLive = new Button(), btnUnblock = new Button(),
             btnGuard = new Button(), btnReport = new Button(), btnTrust = new Button(), btnKill = new Button(), btnHash = new Button(),
             btnAllow = new Button(), btnDeny = new Button(), btnInstall = new Button(), btnRemove = new Button(), btnUntrust = new Button();
-        private readonly CheckBox chkDecoys = new CheckBox();
+        private readonly CheckBox chkDecoys = new CheckBox(), chkTake = new CheckBox();
         private readonly ComboBox cmbMode = new ComboBox();
         private readonly Label totals = new Label(), accessInfo = new Label();
         private readonly ListView access = new ListView(), card = new ListView(), shields = new ListView();
         private readonly TabControl about = new TabControl();
         private readonly ComboBox cmbAccess = new ComboBox(), cmbApps = new ComboBox();
         private Dictionary<string, ScanResult> ratings = new Dictionary<string, ScanResult>();
-        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button();
+        private readonly Button btnSettings = new Button(), btnAccess = new Button(), btnForget = new Button(), btnShare = new Button(), btnShield = new Button(), btnUnshield = new Button(), btnShields = new Button(), btnSecurity = new Button(), btnTake = new Button(), btnGive = new Button();
         private readonly Activity activity = new Activity();
         private List<Access> rights = new List<Access>();
         private List<string> cutOff = new List<string>();
@@ -131,6 +131,7 @@ namespace Straznik
             bool auto = start == "--tray" || (Straznik.Setup.RunningInstalled && admin);
             if (auto || start == "--guard") StartGuard();
             if (start == "--guard") tabs.SelectedIndex = 1;
+            if (start == "--permissions") tabs.SelectedIndex = 2;
             if (start == "--windows") tabs.SelectedIndex = 3;
             if (start == "--sensors") { tabs.SelectedIndex = 4; Trust.Set("Sensors", 1); }
             if (start == "--live") { tabs.SelectedIndex = 5; StartLive(); }
@@ -239,7 +240,7 @@ namespace Straznik
 
         // ---- what programs are allowed to do ----
         private static readonly string[] Filters = { L.N("Everything"), L.N("Worth checking"), L.N("camera"), L.N("microphone"), L.N("location"), L.N("screen capture"), L.N("starts with Windows"), L.N("works in the background as a service"),
-            L.N("administrator rights"), L.N("accepts connections from the network") };
+            L.N("administrator rights"), AccessList.Listens, L.N("taken away by Straznik") };
 
         private TabPage AccessPage()
         {
@@ -250,8 +251,13 @@ namespace Straznik
             cmbAccess.SelectedIndexChanged += delegate { ShowAccess(); };
             accessInfo.AutoSize = true; accessInfo.Margin = new Padding(8, 12, 0, 0);
             p.Controls.Add(access);
-            p.Controls.Add(Bar(cmbAccess, Setup(btnSettings, L.T("Open in Windows Settings"), delegate { OpenSettings(); }), Setup(btnAccess, L.T("Refresh list"), delegate { RefreshAccess(); }), accessInfo));
-            p.Controls.Add(Note(L.T("Ordinary programs can read all your files without any permission, and Windows has only one common camera, microphone and location switch for them. Apps from the Store have a switch of their own. Straznik only shows this list and changes nothing.")));
+            chkTake.Text = L.T("Do not let new programs of unknown origin start with Windows"); chkTake.AutoSize = true; chkTake.Margin = new Padding(8, 8, 0, 4); chkTake.Checked = Trust.Get("AutoTake", 0) != 0; chkTake.Enabled = admin;
+            chkTake.CheckedChanged += delegate { Trust.Set("AutoTake", chkTake.Checked ? 1 : 0); };
+            btnTake.Enabled = btnGive.Enabled = false;
+            access.SelectedIndexChanged += delegate { Access a = SelectedAccess(); btnTake.Enabled = TakeAway.Can(a); btnGive.Enabled = a != null && a.Taken != null; };
+            p.Controls.Add(Bar(chkTake));
+            p.Controls.Add(Bar(cmbAccess, Setup(btnTake, L.T("Take away"), delegate { Take(true); }), Setup(btnGive, L.T("Give back"), delegate { Take(false); }), Setup(btnSettings, L.T("Open in Windows Settings"), delegate { OpenSettings(); }), Setup(btnAccess, L.T("Refresh list"), delegate { RefreshAccess(); }), accessInfo));
+            p.Controls.Add(Note(L.T("Ordinary programs can read all your files without any permission, and Windows has only one common camera, microphone and location switch for them. Apps from the Store have a switch of their own. Straznik can take away autostart and incoming connections, and give them back.")));
             access.DoubleClick += delegate { OpenSettings(); };
             return p;
         }
@@ -342,7 +348,7 @@ namespace Straznik
         private void ShowAccess()
         {
             string f = Filters[Math.Max(0, cmbAccess.SelectedIndex)];
-            List<Access> l = rights.Where(a => f == Filters[0] || f == Filters[1] && a.Doubt != null || a.What.StartsWith(f, StringComparison.Ordinal)).ToList();
+            List<Access> l = rights.Where(a => f == Filters[0] || f == Filters[1] && a.Doubt != null || a.State == f || a.What.StartsWith(f, StringComparison.Ordinal)).ToList();
             access.BeginUpdate(); access.Items.Clear();
             foreach (Access a in l)
             {
@@ -357,9 +363,23 @@ namespace Straznik
         private static string StateOf(Access a) { return L.T(a.State) + (string.IsNullOrEmpty(a.Name) ? "" : ": " + a.Name); }
         private static string When(DateTime d) { return d == DateTime.MinValue ? "" : d.ToString("yyyy-MM-dd HH:mm"); }
 
+        private Access SelectedAccess() { return access.SelectedItems.Count > 0 ? (Access)access.SelectedItems[0].Tag : null; }
+
+        private void Take(bool away)
+        {
+            Access a = SelectedAccess();
+            if (a == null || NeedAdmin("--permissions", "Changing permissions")) return;
+            if (away && MessageBox.Show(this, L.F("Take this away from {0}: {1}?\n\n{2}\n\nThe program itself stays and works. You can give it back here.", a.App, L.T(a.What), a.Path), "Straznik", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            Run(delegate
+            {
+                bool ok = away ? TakeAway.Take(a) > 0 : TakeAway.GiveBack(a.Taken);
+                Ui(delegate { status.Text = !ok ? L.T("Nothing was changed. Try it in Windows Settings.") : L.F(away ? "Taken away from {0}." : "Given back to {0}.", a.App); RefreshAccess(); });
+            }, delegate { RefreshAccess(); });
+        }
+
         private void OpenSettings()
         {
-            Access a = access.SelectedItems.Count > 0 ? (Access)access.SelectedItems[0].Tag : null;
+            Access a = SelectedAccess();
             if (a == null) { status.Text = L.T("Select a program first."); return; }
             if (a.Settings == null) { status.Text = L.T("Windows Settings has no page for this."); return; }
             Sys.OpenAsUser(a.Settings);
@@ -528,6 +548,7 @@ namespace Straznik
                 Dictionary<string, ScanResult> snaps = new Dictionary<string, ScanResult>();
                 foreach (AppEntry a in l) if (!snaps.ContainsKey(a.Key)) snaps[a.Key] = Store.Load(a.Key);
                 List<string> renewed = new List<string>(), added = Autostart.Added(Autostart.Snapshot(), admin);
+                List<Access> taken = admin && Trust.Get("AutoTake", 0) != 0 ? TakeAway.TakeNew(added, Trust.IsTrusted) : new List<Access>();
                 if (admin) try { renewed = Firewall.Renew(l); } catch (InvalidOperationException) { }
                 List<string> bl = Firewall.Blocked();
                 Ui(delegate
@@ -542,6 +563,7 @@ namespace Straznik
                     cutOff = bl; Fill(l, snaps, bl); RefreshAccess(); activity.Save();
                     foreach (string n in renewed) Alert(L.F("Block renewed: {0}", n), L.T("The app was updated, so Straznik blocked its new files from the internet too."));
                     if (added.Count > 0) ShowAdded(added);
+                    foreach (Access a in taken) Alert(L.F("Autostart taken away: {0}", a.App), L.F("{0} You can give it back in the Permissions tab.", L.T(a.Doubt)));
                     if (autoScan) foreach (AppEntry a in l) if (watched.Contains(a.Key) && NeedsScan(a, snaps[a.Key])) Enqueue(a);
                 });
             }, delegate { refreshing = false; });

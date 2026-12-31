@@ -455,6 +455,20 @@ namespace Straznik
             return res;
         }
 
+        // Turns rules that let a program accept connections on or off. Returns the names of the rules it changed. only: just the rule with this name.
+        public static List<string> Hear(string exe, bool on, string only)
+        {
+            List<string> res = new List<string>();
+            foreach (dynamic r in Policy().Rules)
+            {
+                if ((int)r.Direction != 1 || (int)r.Action != 1 || (bool)r.Enabled == on) continue;
+                string f = r.ApplicationName as string, n = r.Name as string;
+                if (string.IsNullOrEmpty(f) || !exe.Equals(Environment.ExpandEnvironmentVariables(f), StringComparison.OrdinalIgnoreCase) || only != null && only != n) continue;
+                r.Enabled = on; res.Add(n ?? "");
+            }
+            return res;
+        }
+
         public static List<string> ExesIn(string root)
         {
             List<string> l = new List<string>();

@@ -22,6 +22,11 @@ jobs:
       - name: Build
         shell: powershell
         run: ./build.ps1
+      # GitHub excludes whole drives from the antivirus on its machines, and an excluded file is never moved to quarantine.
+      - name: Let Defender see the disk
+        if: matrix.part == 'defender'
+        shell: powershell
+        run: (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { "excluded before: $_"; Remove-MpPreference -ExclusionPath $_ }
       - name: Run
         shell: powershell
         run: |

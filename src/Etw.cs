@@ -59,7 +59,7 @@ namespace Straznik
             Marshal.WriteInt32(p, 52, 16);
             Marshal.WriteInt32(p, 56, 64);
             Marshal.WriteInt32(p, 64, fast ? 0x110 : 0x100);   // real time, flush timer in milliseconds
-            Marshal.WriteInt32(p, 68, fast ? 100 : 1);
+            Marshal.WriteInt32(p, 68, fast ? 50 : 1);
             Marshal.WriteInt32(p, 116, 120);         // LoggerNameOffset
             return p;
         }

@@ -16,12 +16,14 @@ namespace Straznik
         public DateTime Last;                                       // last use, if Windows records it
         public bool Package, Allowed, Records;                      // Records: Windows writes down when this one is used
         public ProgramFacts Program;
+        public Taken Taken;                                         // taken away by Straznik
     }
 
     // Collects what programs are allowed to do from the places where Windows keeps it. Only reads.
     public static class AccessList
     {
         public const int UnusedDays = 90;
+        public static readonly string Listens = L.N("accepts connections from the network");
 
         // Windows name of the permission, our name, page in Windows Settings.
         private static readonly string[][] Caps =
@@ -44,6 +46,11 @@ namespace Straznik
             FromAutostart(r, Autostart.Snapshot());
             try { FromFirewall(r, Firewall.Listening()); } catch (System.Runtime.InteropServices.COMException) { }
             if (admin) FromProcesses(r);
+            foreach (Taken t in TakeAway.All())
+            {
+                Access a = New(Path.GetFileName(t.Program), t.Program, t.Kind == TakeAway.Listening ? Listens : L.N("starts with Windows"), null);
+                a.State = L.N("taken away by Straznik"); a.Name = t.Name; a.Allowed = false; a.Taken = t; a.Last = t.When; r.Add(a);
+            }
             foreach (Access a in r)
             {
                 if (!a.Package) a.Program = Known(a.Path);
@@ -53,7 +60,7 @@ namespace Straznik
         }
 
         // null: nothing can be said about the author. A shortcut or the empty stand-in for a Store app is not the program itself.
-        private static ProgramFacts Known(string path)
+        public static ProgramFacts Known(string path)
         {
             try { if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || new FileInfo(path).Length == 0) return null; } catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
             ProgramFacts f = Facts.OfFile(path, 3000);
@@ -168,7 +175,7 @@ namespace Straznik
             foreach (string exe in exes.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (IsWindows(exe) || !File.Exists(exe)) continue;
-                Access a = New(Path.GetFileName(exe), exe, L.N("accepts connections from the network"), "ms-settings:windowsdefender");
+                Access a = New(Path.GetFileName(exe), exe, Listens, "ms-settings:windowsdefender");
                 a.State = L.N("allowed in Windows Firewall"); r.Add(a);
             }
         }
