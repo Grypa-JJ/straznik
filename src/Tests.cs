@@ -1110,7 +1110,7 @@ namespace Straznik
         private static void Runs(Checks t, string dir)
         {
             string docs = MakeDocs(dir, 90), script = Path.Combine(dir, "part.ps1"), ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-            File.WriteAllText(script, "param($docs, $n)\r\nGet-ChildItem $docs | Select-Object -Skip ($n * 15) -First 15 | ForEach-Object { $null = [IO.File]::ReadAllBytes($_.FullName) }\r\n"
+            File.WriteAllText(script, "param($docs, [int]$n)\r\nGet-ChildItem $docs | Select-Object -Skip ($n * 15) -First 15 | ForEach-Object { $null = [IO.File]::ReadAllBytes($_.FullName) }\r\n"
                 + "$u = New-Object Net.Sockets.UdpClient; $z = New-Object byte[] 1200; 1..80 | ForEach-Object { try { $null = $u.Send($z, 1200, '192.0.2.1', 9) } catch { } }\r\n");
             List<Incident> got = new List<Incident>();
             using (GuardSession g = new GuardSession("StraznikTest", delegate { return false; }, delegate(Incident i) { if (i.Program.Path.Equals(ps, StringComparison.OrdinalIgnoreCase)) lock (got) got.Add(i); }))
