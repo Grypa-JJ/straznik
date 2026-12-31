@@ -59,7 +59,10 @@ $groups = @{
             New-Item -ItemType Directory -Force C:\gitsrv | Out-Null; & $exe init --bare C:\gitsrv\d.git 2>&1 | Out-Null
             Start-Process $exe "daemon --export-all --enable=receive-pack --base-path=C:\gitsrv --listen=$ip --reuseaddr" -WindowStyle Hidden; Start-Sleep 2
             Push-Location $docs; & $exe init 2>&1 | Out-Null; & $exe add -A 2>&1 | Out-Null; & $exe -c user.name=x -c user.email=x@example.com commit -m x 2>&1 | Out-Null
-            & $exe push "git://$ip/d.git" HEAD:refs/heads/x 2>&1 | Out-Null; Pop-Location })
+            # without the setting a push to this small server never ends on Windows
+            $push = Start-Process $exe "-c sendpack.sideband=false push git://$ip/d.git HEAD:refs/heads/x" -WindowStyle Hidden -PassThru
+            if (-not $push.WaitForExit(60000)) { $push.Kill(); Write-Output 'the push did not end in a minute' }
+            Pop-Location })
         (App 'Python: read a folder of tables' '' '' "$env:pythonLocation\python.exe|C:\hostedtoolcache\windows\Python\3*\x64\python.exe" '' { & $exe -c "import glob,csv,os,sys;print(sum(len(list(csv.reader(open(f)))) for f in glob.glob(os.path.join(sys.argv[1],'*.csv'))))" "$docs\Work" | Out-Null })
         (App 'Node: npm install' '' '' "$pf\nodejs\npm.cmd" '' { New-Item -ItemType Directory -Force "$docs\web" | Out-Null; Push-Location "$docs\web"; & $exe init -y 2>&1 | Out-Null; & $exe install express typescript eslint 2>&1 | Out-Null; Pop-Location })
         (App '.NET: build a project' '' '' "$pf\dotnet\dotnet.exe" '' { & $exe new console -o "$docs\app" 2>&1 | Out-Null; & $exe build "$docs\app" -nodeReuse:false -p:UseSharedCompilation=false 2>&1 | Out-Null })
