@@ -10,6 +10,7 @@
   </Border>
   <StackPanel Grid.Row="1" Margin="24,18,24,12">
     <TextBlock x:Name="text" TextWrapping="Wrap" LineHeight="21"/>
+    <ScrollViewer x:Name="tickBox" MaxHeight="230" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="ticks"/></ScrollViewer>
     <TextBox x:Name="code" Margin="0,14,0,0" MaxHeight="96" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13" Padding="10,8" BorderThickness="0" Background="{DynamicResource Line}" Foreground="{DynamicResource Ink}"/>
     <WrapPanel x:Name="choices" Margin="0,18,0,0"/>
     <TextBlock x:Name="note" FontSize="13" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" Margin="0,2,0,6"/>

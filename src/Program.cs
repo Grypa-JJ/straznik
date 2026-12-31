@@ -48,6 +48,7 @@ namespace Straznik
             // After a crash. A microphone that was turned off stays off even after a restart of Windows.
             try { if (!Sys.IsAdmin() || mode.Length == 0) MicCover.Recover(); if (!Sys.IsAdmin()) Devices.Recover(); }
             catch (System.Runtime.InteropServices.COMException) { } catch (UnauthorizedAccessException) { } catch (IOException) { }
+            size = Opt(args, "--size");
             MainForm f = new MainForm(mode);
             if (mode == "--shot" && Opt(args, "--tab") == "review")
             {
@@ -59,6 +60,11 @@ namespace Straznik
             {
                 if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
                 Form r = f.WelcomeWindow(); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
+            }
+            if (mode == "--shot" && Opt(args, "--tab") == "problem")
+            {
+                if (Opt(args, "--lang") != null) L.Load(Opt(args, "--lang"));
+                Form r = f.ProblemWindow(); Shot(r, Opt(args, "--out"), null); Application.Run(r); return 0;
             }
             if (mode == "--shot" && Opt(args, "--tab") == "lure")
             {
@@ -176,6 +182,7 @@ namespace Straznik
         }
 
         // Saves a picture of its own window, to check the layout.
+        private static string size;
         private static void Shot(Form f, string path, string tab)
         {
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
@@ -187,7 +194,8 @@ namespace Straznik
                 int page; bool real = tab == null || int.TryParse(tab, out page);
                 if (m != null && real && !m.Ready && DateTime.Now < limit) return;
                 t.Stop();
-                if (m != null && tab != null) if (real) m.SelectTab(int.Parse(tab)); else m.Pretend(tab);       // --tab 0..7, or off, calm, camera, uses, frozen
+                if (m != null && tab != null) if (real) m.SelectTab(int.Parse(tab)); else m.Pretend(tab);       // --tab 0..7, or off, calm, camera, uses, frozen, or the name of a page
+                if (size != null) { string[] wh = size.Split('x'); f.ClientSize = new Size(int.Parse(wh[0]), int.Parse(wh[1])); Application.DoEvents(); }      // --size 800x480
                 f.Refresh();
                 using (Bitmap b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); using (Graphics g = Graphics.FromImage(b)) Sheet.Paint(f, g, f.Location); b.Save(path); }
                 f.Close();

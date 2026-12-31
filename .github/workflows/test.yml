@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        part: [selftest, guard, relay, archive, browser, ransomware, health, system, install, defender, lure, window]
+        part: [selftest, guard, relay, archive, browser, ransomware, health, system, install, defender, lure, window, scaled]
         # The parts that depend most on Windows itself, on an older version and on a computer with an ARM processor.
         include:
           - { os: windows-2022, part: selftest }
@@ -40,10 +40,23 @@ jobs:
         shell: powershell
         run: |
           (Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { "excluded before: $_"; Remove-MpPreference -ExclusionPath $_ }
+      # The same windows on a screen scaled to 150%, as on most laptops. All names in the pictures are made up.
+      - name: Scale the screen
+        if: matrix.part == 'scaled'
+        shell: powershell
+        run: |
+          ./tools/scale.ps1
+          $null = New-Item -ItemType Directory pictures
+          $p = foreach ($t in 'calm', 'apps', 'events', 'permissions', 'sensors', 'settings', 'welcome', 'review', 'problem', 'ask-camera', 'ask-frozen') { Start-Process .\Straznik.exe "--shot --tab $t --out pictures\$t.png" -PassThru }
+          $p | Wait-Process -Timeout 90
+          Get-ChildItem pictures | ForEach-Object { "$($_.Name) $($_.Length)" }
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'scaled'
+        with: { name: pictures, path: pictures, retention-days: 7 }
       - name: Run
         shell: powershell
         run: |
-          $a = if ('${{ matrix.part }}' -eq 'selftest') { '--selftest --out result.txt' } else { '--admintest --part ${{ matrix.part }} --out result.txt' }
+          $a = if ('${{ matrix.part }}' -eq 'selftest') { '--selftest --out result.txt' } else { '--admintest --part ${{ matrix.part }} --out result.txt'.Replace('scaled', 'window') }
           $p = Start-Process .\Straznik.exe -ArgumentList $a -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Output 'Timed out'; exit 1 }

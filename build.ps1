@@ -16,6 +16,7 @@ $src = Get-ChildItem (Join-Path $here 'src') -Filter *.cs | ForEach-Object { $_.
     "/resource:$(Join-Path $here 'rules\profiles.txt'),profiles.txt" `
     "/resource:$(Join-Path $here 'look\cat.xaml'),cat.xaml" `
     "/resource:$(Join-Path $here 'look\home.xaml'),home.xaml" `
+    "/resource:$(Join-Path $here 'look\page.xaml'),page.xaml" `
     "/resource:$(Join-Path $here 'look\question.xaml'),question.xaml" `
     "/resource:$(Join-Path $here 'look\styles.xaml'),styles.xaml" `
     "/resource:$(Join-Path $here 'look\straznik.ico'),straznik.ico" `

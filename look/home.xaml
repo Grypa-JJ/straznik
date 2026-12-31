@@ -33,4 +33,5 @@
       </Grid>
     </ScrollViewer>
   </Grid>
+  <Border x:Name="page" Grid.Row="2"/>
 </Grid>

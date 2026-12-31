@@ -48,6 +48,19 @@
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
+  <Style x:Key="chip" TargetType="ToggleButton">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,6,0"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource inside}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ToggleButton">
+        <Border x:Name="b" Background="Transparent" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="14" Padding="12,4"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Line}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Soft}"/><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style x:Key="row" TargetType="Button">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource inside}"/>
@@ -58,4 +71,74 @@
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
+  <Style x:Key="small" TargetType="Button" BasedOn="{StaticResource button}"><Setter Property="Padding" Value="12,5"/><Setter Property="Margin" Value="8,0,0,0"/></Style>
+  <Style x:Key="card" TargetType="ToggleButton">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,10,8"/><Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ToggleButton">
+        <Border x:Name="b" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="8" Padding="14,11"><ContentPresenter VerticalAlignment="Top"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/><Setter TargetName="b" Property="BorderThickness" Value="2"/><Setter TargetName="b" Property="Padding" Value="13,10"/><Setter TargetName="b" Property="Background" Value="{DynamicResource Soft}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="switch" TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/><Setter Property="HorizontalAlignment" Value="Left"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="CheckBox">
+        <DockPanel Background="Transparent">
+          <Border x:Name="b" DockPanel.Dock="Left" Width="38" Height="22" CornerRadius="11" Background="{DynamicResource Edge}" VerticalAlignment="Top">
+            <Ellipse x:Name="k" Width="16" Height="16" Margin="3,0" HorizontalAlignment="Left" Fill="{DynamicResource Paper}"/>
+          </Border>
+          <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Ink}"/><Setter TargetName="k" Property="HorizontalAlignment" Value="Right"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="dot" TargetType="Ellipse">
+    <Setter Property="Width" Value="9"/><Setter Property="Height" Value="9"/><Setter Property="VerticalAlignment" Value="Top"/><Setter Property="Margin" Value="0,6,10,0"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding Tone}" Value="None"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding Tone}" Value="Good"><Setter Property="Fill" Value="#2E8B57"/></DataTrigger>
+      <DataTrigger Binding="{Binding Tone}" Value="Doubt"><Setter Property="Fill" Value="#D08A00"/></DataTrigger>
+      <DataTrigger Binding="{Binding Tone}" Value="Bad"><Setter Property="Fill" Value="#C2412D"/></DataTrigger>
+      <DataTrigger Binding="{Binding Tone}" Value="Quiet"><Setter Property="Fill" Value="#B4BEC7"/></DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="item">
+    <StackPanel>
+      <TextBlock Text="{Binding Header}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource Sub}" Margin="10,12,0,4">
+        <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Header}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+      </TextBlock>
+      <Border x:Name="row" CornerRadius="6" Padding="10,8">
+        <DockPanel>
+          <Ellipse DockPanel.Dock="Left" Style="{StaticResource dot}"/>
+          <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Choices}" Focusable="False" VerticalAlignment="Center">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate><DataTemplate><Button Content="{Binding Text}" Style="{DynamicResource small}"/></DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Side}" FontSize="13" Foreground="{DynamicResource Sub}" Margin="12,1,0,0" VerticalAlignment="Top" TextAlignment="Right" MaxWidth="170" TextWrapping="Wrap"/>
+          <StackPanel>
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding Text}" FontSize="13" Foreground="{DynamicResource Sub}" TextWrapping="Wrap">
+              <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Text}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+            </TextBlock>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </StackPanel>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource Pale}"/></DataTrigger>
+      <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource Soft}"/></DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="box" TargetType="ListBoxItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{StaticResource inside}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Background="Transparent" Padding="0,2"><ContentPresenter/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="still" TargetType="ListBoxItem" BasedOn="{StaticResource box}"><Setter Property="Focusable" Value="False"/></Style>
 </ResourceDictionary>

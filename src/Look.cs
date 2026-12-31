@@ -22,15 +22,18 @@ namespace Straznik
     // Something the user can answer. Main: the filled button. First: gets the keyboard, so an accidental Enter chooses it.
     public sealed class Choice
     {
-        public readonly string Text; public readonly Action Do; public readonly bool Main, First;
+        public string Text { get; private set; } public Action Do { get; private set; } public bool Main { get; private set; } public bool First { get; private set; }
         public Choice(string text, Action what) : this(text, what, false, false) { }
         public Choice(string text, Action what, bool main, bool first) { Text = text; Do = what; Main = main; First = first; }
     }
 
+    // Something to tick in a question. Locked: shown, but cannot be ticked.
+    public sealed class Tick { public string Title, Text, Key; public bool On, Locked; public Tick(string title, string text, bool locked) { Title = title; Text = text; Locked = locked; } }
+
     // One picture: what the cat does and what is written next to it.
     public class Scene
     {
-        public Mood Mood; public Held Held; public bool Open; public bool Later; public string Name = "", Head = "", Text = "", Code; public List<Choice> Choices = new List<Choice>();
+        public Mood Mood; public Held Held; public bool Open; public bool Later, Dialog, Bar, Edit; public List<Tick> Ticks = new List<Tick>(); public string Name = "", Head = "", Text = "", Code; public List<Choice> Choices = new List<Choice>();
     }
 
     public sealed class Line { public string Icon, Time, Title, Text; public Action Go; }
@@ -65,6 +68,7 @@ namespace Straznik
             Grid g = (Grid)Load(name); ResourceDictionary r = (ResourceDictionary)Load("styles.xaml"); bool high = SystemParameters.HighContrast;
             r["Ink"] = high ? SystemColors.WindowTextBrush : Solid(0x16, 0x20, 0x2B); r["OnInk"] = high ? SystemColors.WindowBrush : Brushes.White; r["Paper"] = high ? SystemColors.WindowBrush : Brushes.White;
             r["Sub"] = high ? SystemColors.WindowTextBrush : Solid(0x51, 0x60, 0x6E); r["Line"] = high ? SystemColors.ControlBrush : Solid(0xE6, 0xEB, 0xEF);
+            r["Edge"] = high ? SystemColors.WindowTextBrush : Solid(0x9A, 0xA7, 0xB3); r["Pale"] = high ? SystemColors.WindowBrush : Solid(0xF3, 0xF6, 0xF8); r["Soft"] = high ? SystemColors.ControlBrush : Solid(0xE1, 0xEC, 0xF5);
             g.Resources = r;
             return g;
         }
@@ -81,18 +85,6 @@ namespace Straznik
         {
             ElementHost h = new ElementHost(); h.Child = view; h.BackColor = System.Drawing.Color.White;
             return h;
-        }
-
-        // The older pages next to the new header: the same colours and flat buttons.
-        public static void Dress(Forms.Control c)
-        {
-            if (Forms.SystemInformation.HighContrast) return;
-            System.Drawing.Color ink = System.Drawing.Color.FromArgb(0x16, 0x20, 0x2B);
-            Forms.Button b = c as Forms.Button; Forms.TabPage p = c as Forms.TabPage; Forms.ListView v = c as Forms.ListView;
-            if (b != null) { b.FlatStyle = Forms.FlatStyle.Flat; b.BackColor = System.Drawing.Color.White; b.ForeColor = ink; b.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(0x9A, 0xA7, 0xB3); b.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(0xE6, 0xEB, 0xEF); }
-            if (p != null) { p.UseVisualStyleBackColor = false; p.BackColor = System.Drawing.Color.White; }
-            if (v != null) v.BorderStyle = Forms.BorderStyle.None;
-            foreach (Forms.Control x in c.Controls) Dress(x);
         }
     }
 
@@ -152,7 +144,7 @@ namespace Straznik
         public void Stop() { if (idle != null) idle.Stop(); }
     }
 
-    // The top of the main window, and the screen "On duty" under it.
+    // The main window: the header, the screen "On duty" and the pages.
     public sealed class Duty : IDisposable
     {
         public sealed class Place { public string Name; public int[] Tabs; public Place(string name, params int[] tabs) { Name = name; Tabs = tabs; } }
@@ -162,7 +154,7 @@ namespace Straznik
             { "files", "M2,5 H8 L10,7 H18 V16 H2 Z" }, { "clipboard", "M7,4 H4.5 V18 H15.5 V4 H13 M7,2.5 H13 V6 H7 Z" } };
 
         private readonly Grid view; private readonly CatView cat; private readonly Place[] places; private readonly Func<int, string> title; private readonly Action<int> go; private readonly bool still;
-        private string shown; private Color color; private bool first = true;
+        private readonly PageView pages; private string shown; private Color color; private bool first = true;
         public readonly Forms.Control Host;
         public int Tab = -1;            // the open page, -1: on duty
         internal IEnumerable<int> All { get { return places.SelectMany(p => p.Tabs); } }
@@ -170,7 +162,7 @@ namespace Straznik
         public Duty(Place[] places, Func<int, string> title, Action<int> go, bool still)
         {
             this.places = places; this.title = title; this.go = go; this.still = still;
-            view = Look.View("home.xaml"); cat = new CatView(Part<Viewbox>("cat"));
+            view = Look.View("home.xaml"); cat = new CatView(Part<Viewbox>("cat")); pages = new PageView(view); Part<Border>("page").Child = pages.View;
             Part<TextBlock>("title").Text = L.T("Straznik"); Part<TextBlock>("guarded").Text = L.T("On guard"); Part<TextBlock>("day").Text = L.T("Today");
             Part<Border>("scene").Background = new SolidColorBrush(color = Look.Of(Mood.Off));
             Host = Look.Host(view); Open(-1);
@@ -196,12 +188,11 @@ namespace Straznik
                 nav.Children.Add(b); if (b.IsChecked == true) now = b;
                 if (p.Tabs.Contains(tab)) foreach (int t in p.Tabs) { int which = t; parts.Children.Add(Toggle("part", title(t), t == tab, delegate { go(which); })); }
             }
-            parts.Visibility = tab < 0 ? Visibility.Collapsed : Visibility.Visible; Part<UIElement>("duty").Visibility = tab < 0 ? Visibility.Visible : Visibility.Collapsed;
+            parts.Visibility = tab < 0 ? Visibility.Collapsed : Visibility.Visible; Part<UIElement>("duty").Visibility = tab < 0 ? Visibility.Visible : Visibility.Collapsed; Part<UIElement>("page").Visibility = tab < 0 ? Visibility.Collapsed : Visibility.Visible;
             if (keys) now.Focus();
         }
 
-        // How high the header is when a page of the older window is open under it. In pixels.
-        public int Height(int width, double scale) { view.InvalidateMeasure(); view.Measure(new Size(width / scale, double.PositiveInfinity)); return (int)Math.Ceiling(view.DesiredSize.Height * scale); }
+        public void Show(int tab, Page p) { pages.Show(tab.ToString(), p); }
 
         public void Show(DutyScene s)
         {
@@ -251,28 +242,40 @@ namespace Straznik
         // Returns what changes the small line under the answers.
         public static Action<string> Fill(Forms.Form f, Scene s)
         {
-            f.FormBorderStyle = Forms.FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.TopMost = true; f.StartPosition = Forms.FormStartPosition.CenterScreen;
+            f.FormBorderStyle = Forms.FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ShowInTaskbar = !s.Dialog || s.Bar; f.TopMost = !s.Dialog; f.StartPosition = Forms.FormStartPosition.CenterScreen;
             if (!Look.Broken)
                 try { return Drawn(f, s); }
-                catch (Exception) { Look.Broken = true; f.Controls.Clear(); }          // whatever it is, the question must be asked
+                catch (Exception) { Look.Broken = true; Clear(f); }          // whatever it is, the question must be asked
             return Plain(f, s);
         }
+
+        // For a window whose content changes, like the steps of the welcome.
+        public static void Clear(Forms.Form f) { foreach (Forms.Control c in f.Controls.Cast<Forms.Control>().ToArray()) c.Dispose(); f.Controls.Clear(); }
 
         private static Action<string> Drawn(Forms.Form f, Scene s)
         {
             Grid view = Look.View("question.xaml"); new CatView(Part<Viewbox>(view, "cat")).Set(s, false);
             Part<Border>(view, "scene").Background = new SolidColorBrush(Look.Of(s.Mood)); Part<TextBlock>(view, "head").Text = s.Head; Part<TextBlock>(view, "text").Text = s.Text;
             TextBox code = Part<TextBox>(view, "code"); if (s.Code == null) code.Visibility = Visibility.Collapsed; else code.Text = s.Code;
+            if (s.Edit) { code.IsReadOnly = false; code.IsTabStop = true; code.AcceptsReturn = true; code.MaxHeight = 230; code.TextChanged += delegate { s.Code = code.Text; }; }
+            if (s.Ticks.Count == 0) Part<UIElement>(view, "tickBox").Visibility = Visibility.Collapsed;
+            foreach (Tick t in s.Ticks)
+            {
+                Tick tick = t; CheckBox c = new CheckBox(); StackPanel two = new StackPanel(); TextBlock a = new TextBlock(), b = new TextBlock(); a.Text = t.Title; a.FontWeight = FontWeights.SemiBold; b.Text = t.Text; b.FontSize = 13; b.TextWrapping = TextWrapping.Wrap; two.Children.Add(a); two.Children.Add(b);
+                c.Content = two; c.Style = (Style)view.Resources["switch"]; c.Margin = new Thickness(0, 4, 8, 8); c.IsEnabled = !t.Locked; if (t.Locked) c.Opacity = 0.6; System.Windows.Automation.AutomationProperties.SetName(c, t.Title + ". " + t.Text);
+                c.Click += delegate { tick.On = c.IsChecked == true; }; Part<Panel>(view, "ticks").Children.Add(c);
+            }
             Button first = null; TextBlock note = Part<TextBlock>(view, "note");
             foreach (Choice c in s.Choices) { Button b = Look.Button(view, c); if (c.First) first = b; Part<Panel>(view, "choices").Children.Add(b); }
             double scale; using (System.Drawing.Graphics g = f.CreateGraphics()) scale = g.DpiX / 96;
             ElementHost h = Look.Host(view); h.Dock = Forms.DockStyle.Fill; f.Controls.Add(h);
             if (s.Later) note.Text = " "; else note.Visibility = Visibility.Collapsed;
             view.Measure(new Size(Width, double.PositiveInfinity));
-            f.ClientSize = new System.Drawing.Size((int)(Width * scale), Math.Min((int)Math.Ceiling(view.DesiredSize.Height * scale), Forms.Screen.PrimaryScreen.WorkingArea.Height - 60));
+            int high = Math.Min((int)Math.Ceiling(view.DesiredSize.Height * scale), Forms.Screen.PrimaryScreen.WorkingArea.Height - 60); bool open = f.Visible;
+            f.ClientSize = new System.Drawing.Size((int)(Width * scale), open ? Math.Max(high, f.ClientSize.Height) : high);       // an open window does not shrink from step to step
             // Without this the first button would get the keyboard by itself.
             view.Focusable = true; view.FocusVisualStyle = null;
-            f.Shown += delegate { h.Select(); if (first != null) first.Focus(); else view.Focus(); };
+            Action focus = delegate { h.Select(); if (first != null) first.Focus(); else view.Focus(); }; if (open) focus(); else f.Shown += delegate { if (!h.IsDisposed) focus(); };
             return delegate(string t) { note.Text = t; };
         }
 
@@ -280,8 +283,12 @@ namespace Straznik
         {
             Forms.Label l = new Forms.Label(); Forms.FlowLayoutPanel bar = new Forms.FlowLayoutPanel(); string text = s.Head + "\r\n\r\n" + s.Text;
             l.Dock = Forms.DockStyle.Fill; l.Padding = new Forms.Padding(16); l.Text = text; f.Controls.Add(l);
-            Forms.TextBox box = new Forms.TextBox(); box.Multiline = true; box.ReadOnly = true; box.ScrollBars = Forms.ScrollBars.Vertical; box.Dock = Forms.DockStyle.Bottom; box.Height = s.Code == null ? 0 : 96; box.TabStop = false; box.Text = s.Code ?? "";
+            Forms.TextBox box = new Forms.TextBox(); box.Multiline = true; box.ReadOnly = true; box.ScrollBars = Forms.ScrollBars.Vertical; box.Dock = Forms.DockStyle.Bottom; box.Height = s.Code == null ? 0 : 96; box.TabStop = false; box.Text = (s.Code ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n"); if (s.Edit) { box.ReadOnly = false; box.Height = 200; box.TextChanged += delegate { s.Code = box.Text; }; }
             if (s.Code != null) f.Controls.Add(box);
+            Forms.CheckedListBox ticks = new Forms.CheckedListBox(); ticks.Dock = Forms.DockStyle.Bottom; ticks.Height = s.Ticks.Count == 0 ? 0 : 160; ticks.CheckOnClick = true;
+            foreach (Tick t in s.Ticks) ticks.Items.Add(t.Title + "   " + t.Text);
+            ticks.ItemCheck += delegate(object o, Forms.ItemCheckEventArgs e) { if (s.Ticks[e.Index].Locked) e.NewValue = Forms.CheckState.Unchecked; s.Ticks[e.Index].On = e.NewValue == Forms.CheckState.Checked; };
+            if (s.Ticks.Count > 0) f.Controls.Add(ticks);
             bar.Dock = Forms.DockStyle.Bottom; bar.AutoSize = true; bar.Padding = new Forms.Padding(4); f.Controls.Add(bar);
             foreach (Choice c in s.Choices)
             {
@@ -289,7 +296,7 @@ namespace Straznik
                 bar.Controls.Add(b); if (c.First) f.ActiveControl = b;
             }
             System.Drawing.Size wide = new System.Drawing.Size(Width, 0);
-            f.ClientSize = new System.Drawing.Size(Width, l.GetPreferredSize(wide).Height + (s.Code == null ? 0 : box.Height) + bar.GetPreferredSize(wide).Height + 40);
+            f.ClientSize = new System.Drawing.Size(Width, l.GetPreferredSize(wide).Height + (s.Code == null ? 0 : box.Height) + ticks.Height + bar.GetPreferredSize(wide).Height + 40);
             return delegate(string t) { l.Text = text + "\r\n\r\n" + t; };
         }
 
