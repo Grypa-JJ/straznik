@@ -30,7 +30,7 @@ What Straznik defends against, what it does not, and how someone could attack St
 | Create thousands of files to push out the traces | Each program has its own limit. Tested. Hundreds of thousands of files within an hour could still do it. |
 | Hold a file open so that checking it never ends | Every check has a time limit. Tested. |
 | Make the program file huge, so that checking its signature takes long | Until the signature is known the rating is milder, for at most 15 seconds. Encrypting documents is stopped at once anyway. Files that carry no signature get no such time. Tested. |
-| Restart the program after every few dozen documents | All processes of an unknown program share one count. Tested. **Open** for scripts and signed programs. |
+| Restart the program after every few dozen documents | All processes of an unknown program share one count, and so do all runs of one script. Tested. **Open** for signed programs and for a script that changes its name every time. |
 | Take the name of a program that may send documents, such as `OneDrive.exe` | The company in the digital signature must match too ([list](rules/profiles.txt)). Tested. |
 | Hand the data to a browser window you already have open | **Open.** It looks the same as your own upload. |
 | Read fewer than 200 documents an hour | **Open.** Reports it only if a sample contains ID, card or account numbers, keys or passwords, and the program looks suspicious. |

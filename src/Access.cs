@@ -211,15 +211,6 @@ namespace Straznik
         }
     }
 
-    // Recognises AI apps by the name of their program. Agents that run inside node.exe or python.exe are not recognised.
-    public static class Ai
-    {
-        private static readonly HashSet<string> Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "claude.exe", "chatgpt.exe", "codex.exe", "copilot.exe", "m365copilot.exe", "cursor.exe", "windsurf.exe", "trae.exe", "kiro.exe", "antigravity.exe", "perplexity.exe", "goose.exe", "opencode.exe",
-              "ollama.exe", "ollama app.exe", "lm studio.exe", "jan.exe", "gpt4all.exe", "anythingllm.exe", "msty.exe", "koboldcpp.exe", "llama-server.exe" };
-        public static bool Is(string exe) { return exe != null && Names.Contains(System.IO.Path.GetFileName(exe)); }
-    }
-
     // Remembers what each program did, so that the app card can show it. Kinds and numbers only: no file names, and for browsers
     // no addresses, because that list would be your browsing history. Never leaves the computer.
     public sealed class Activity

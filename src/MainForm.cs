@@ -633,7 +633,7 @@ namespace Straznik
             filling = true;
             apps.BeginUpdate(); apps.Items.Clear();
             ratings = snaps; int show = cmbApps.SelectedIndex;
-            foreach (AppEntry a in l.Where(a => show <= 0 || show == 1 && Ai.Is(a.MainExe) || show == 2 && a.Pids.Count > 0 || show == 3 && watched.Contains(a.Key)))
+            foreach (AppEntry a in l.Where(a => show <= 0 || show == 1 && (a.Host != null || Ai.Is(a.MainExe)) || show == 2 && a.Pids.Count > 0 || show == 3 && watched.Contains(a.Key)))
             {
                 ListViewItem i = new ListViewItem(a.Name);
                 i.Tag = a; i.ToolTipText = a.Root; i.UseItemStyleForSubItems = false;
@@ -1075,6 +1075,7 @@ namespace Straznik
         {
             AppEntry a = Selected();
             if (a == null) { status.Text = L.T("Select an app first."); return; }
+            if (a.Host != null) { MessageBox.Show(this, L.F("{0} runs inside {1}, which other programs use too, so it cannot be cut off alone. Select {1} on the list to block everything that runs in it.", a.Name, Path.GetFileName(a.Host)), "Straznik", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             int n = Firewall.ExesIn(a.Root).Count;
             if (MessageBox.Show(this, L.F("Block {0} from the internet?\n\nWindows Firewall will block outgoing traffic of {1} .exe files in:\n{2}\n\nAn app that needs the network will stop working. You can undo this in the \"Blocked from internet\" tab.", a.Name, n, a.Root), "Straznik",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;

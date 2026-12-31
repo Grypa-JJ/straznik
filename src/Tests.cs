@@ -626,6 +626,17 @@ namespace Straznik
         // Updates and AI apps on the app card.
         private static void Cards()
         {
+            Check("scripts: words of a command line", string.Join("#", Scripts.Words("\"C:\\Program Files\\n.exe\"  a \"b c\" \\\"d\\\" \"e\\\\\" C:\\f\\ \"\"").ToArray()) == "C:\\Program Files\\n.exe#a#b c#\"d\"#e\\#C:\\f\\#");
+            Check("scripts: the script is found behind the options", Scripts.Of("python -u -X utf8 C:/x/a.py --in b.csv") == @"C:\x\a.py" && Scripts.Of("powershell -NoProfile -ExecutionPolicy Bypass -File \"C:\\my files\\a.ps1\" -n 3") == @"C:\my files\a.ps1"
+                && Scripts.Of("node server") == "server" && Scripts.Of("python -m aider --model x") == "-m aider" && Scripts.Of("cmd /d /c run.bat") == "run.bat");
+            Check("scripts: code in the command line and an empty one", Scripts.Of("python -c \"import os\" a.py") == "" && Scripts.Of("powershell -EncodedCommand AAAA") == "" && Scripts.Of("python") == null && Scripts.Of(null) == null && Scripts.Of("") == null);
+            Func<string, string, string> agent = delegate(string exe, string cmd) { Ai.Agent g = Ai.In(exe, cmd, delegate(string f) { return f.Equals(@"C:\Py\Lib\site-packages\aider", StringComparison.OrdinalIgnoreCase); }); return g == null ? null : g.Name + "|" + g.Root; };
+            Check("ai: agents inside Node.js are recognised by the folder of their package", agent(@"C:\n\node.exe", "node C:/u/npm/node_modules/@google/gemini-cli/bundle/gemini.js -p hi") == @"Gemini CLI|C:\u\npm\node_modules\@google\gemini-cli"
+                && agent(@"C:\n\node.exe", "\"C:\\n\\node.exe\" --no-warnings \"C:\\a b\\node_modules\\.pnpm\\x\\node_modules\\@openai\\codex\\bin\\codex.js\"") == @"Codex CLI|C:\a b\node_modules\.pnpm\x\node_modules\@openai\codex");
+            Check("ai: agents inside Python are recognised when their package is installed", agent(@"C:\Py\python.exe", "\"C:\\Py\\python.exe\" \"C:\\Py\\Scripts\\aider.exe\" --file main.py") == @"Aider|C:\Py\Lib\site-packages\aider"
+                && agent(@"C:\Py\python.exe", "python -m aider") == @"Aider|C:\Py\Lib\site-packages\aider" && agent(@"D:\Other\python.exe", "python -m aider") == null);
+            Check("ai: other scripts and programs are not agents", agent(@"C:\n\node.exe", "node C:\\w\\node_modules\\cline-like\\x.js") == null && agent(@"C:\n\node.exe", "node node_modules\\cline\\x.js") == null && agent(@"C:\n\node.exe", null) == null
+                && agent(@"C:\n\notepad.exe", "notepad C:\\u\\node_modules\\cline\\x.js") == null && agent(@"C:\n\node.exe", "node \"C:\\a|b\\node_modules\\cline\\x.js\"") == null);
             Check("ai: known apps are recognised by the program name, others are not", Ai.Is(@"C:\x\Claude.exe") && Ai.Is(@"C:\x\ollama app.exe") && !Ai.Is(@"C:\x\claude.exe.txt") && !Ai.Is(@"C:\claude\notepad.exe") && !Ai.Is(null));
             Activity a = new Activity(); Sensitive key = FileRules.Classify(Home + @".ssh\id_rsa");
             string old = @"C:\P\Talk\app-1.0.8\talk.exe", now = @"C:\P\Talk\app-1.0.9\talk.exe";
@@ -875,6 +886,23 @@ namespace Straznik
             };
             Check("restarts: starting an unknown program again does not reset the count", restarts(risky) == Risk.Block && restarts(plain) >= Risk.Warning);
             Check("restarts: a signed program is still counted process by process", restarts(signed) == Risk.None);
+            // Runs of one script: only the job tells them apart, because the interpreter is signed.
+            ProgramFacts py = Prog("python.exe", true, false); py.Script = true;
+            Func<Func<int, string>, int, int, List<Incident>> runs = delegate(Func<int, string> job, int count, int gap)
+            {
+                return Play(py, false, null, delegate(GuardEngine e)
+                {
+                    e.Job = job;
+                    for (int run = 0; run < count; run++)
+                    {
+                        for (int i = 0; i < 10; i++) e.Read(20 + run, Home + @"Documents\s" + run + "_" + i + ".pdf", FileRules.Classify(Home + @"Documents\a.pdf"), T0.AddSeconds(run * gap + i * 0.1));
+                        e.Send(20 + run, 1000000, "203.0.113.5", T0.AddSeconds(run * gap + 2)); e.Tick(T0.AddSeconds(run * gap + 2.5)); e.Started(20 + run);
+                    }
+                });
+            };
+            Check("scripts: runs of one script are counted together, fast or slow", Top(runs(delegate { return @"C:\x\part.py"; }, 6, 5)) == Risk.Warning && Top(runs(delegate { return @"C:\x\part.py"; }, 25, 100)) == Risk.Warning);
+            Check("scripts: what all the runs sent is added up", runs(delegate { return @"C:\x\part.py"; }, 25, 100).Any(i => i.Sent >= 15000000));
+            Check("scripts: different scripts are not mixed up, and an unknown one is counted alone", runs(delegate(int pid) { return "s" + pid; }, 6, 5).Count == 0 && runs(delegate { return null; }, 6, 5).Count == 0);
             // A signature that takes long to check: the program is "pending" at first.
             Func<string, bool, Action<GuardEngine>, Action<GuardEngine>, Risk[]> slow = delegate(string file, bool good, Action<GuardEngine> before, Action<GuardEngine> after)
             {
@@ -974,7 +1002,7 @@ namespace Straznik
                 Store.Dir = Path.Combine(dir, "data");
                 bool all = string.IsNullOrEmpty(part), any = false;
                 if (all || part == "guard") { any = true; Guard(t, dir, fake, "read"); Guard(t, dir, fake, "copy"); Guard(t, dir, fake, "tool"); }
-                if (all || part == "relay") { any = true; Relay(t, dir, fake); }
+                if (all || part == "relay") { any = true; Relay(t, dir, fake); Runs(t, dir); }
                 if (all || part == "archive") { any = true; Archive(t, dir); }
                 if (all || part == "browser") { any = true; Browser(t, dir); }
                 if (all || part == "ransomware") { any = true; Ransomware(t, dir); }
@@ -1076,6 +1104,28 @@ namespace Straznik
             string docs = Path.Combine(dir, "Documents"); Directory.CreateDirectory(docs);
             for (int i = 0; i < count; i++) File.WriteAllText(Path.Combine(docs, "note" + i.ToString("000") + ".txt"), "made-up text " + new string('x', 6000));
             return docs;
+        }
+
+        // A script that reads a few documents, sends as much and exits, started again and again.
+        private static void Runs(Checks t, string dir)
+        {
+            string docs = MakeDocs(dir, 90), script = Path.Combine(dir, "part.ps1"), ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            File.WriteAllText(script, "param($docs, $n)\r\nGet-ChildItem $docs | Select-Object -Skip ($n * 15) -First 15 | ForEach-Object { $null = [IO.File]::ReadAllBytes($_.FullName) }\r\n"
+                + "$u = New-Object Net.Sockets.UdpClient; $z = New-Object byte[] 1200; 1..80 | ForEach-Object { try { $null = $u.Send($z, 1200, '192.0.2.1', 9) } catch { } }\r\n");
+            List<Incident> got = new List<Incident>();
+            using (GuardSession g = new GuardSession("StraznikTest", delegate { return false; }, delegate(Incident i) { if (i.Program.Path.Equals(ps, StringComparison.OrdinalIgnoreCase)) lock (got) got.Add(i); }))
+            {
+                g.Start(); Thread.Sleep(800);
+                for (int n = 0; n < 6; n++)
+                {
+                    ProcessStartInfo si = new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" \"" + docs + "\" " + n);
+                    si.UseShellExecute = false; si.CreateNoWindow = true;
+                    using (Process p = Process.Start(si)) p.WaitForExit(15000);
+                }
+                t.Check("scripts: a script started again and again is noticed", Wait(delegate { lock (got) return got.Count > 0; }, 8000));
+                lock (got) foreach (Incident i in got) t.Info(i.Risk + " (" + i.Score + "), sent " + i.Sent + ": " + string.Join(" ", i.Reasons.Select(r => r.Text).ToArray()));
+                t.Info(g.Diagnostics);
+            }
         }
 
         // One program packs documents into an archive and exits, another one sends the archive.

@@ -477,6 +477,7 @@ your notifications => Twoje powiadomienia
 {0} read your documents and then sent {1} to the internet. => {0} czyta Twoje dokumenty, a potem wysyła do internetu {1}.
 {0} read your keys or access tokens and then sent {1} to the internet. => {0} czyta Twoje klucze lub tokeny dostępu, a potem wysyła do internetu {1}.
 {0} read your keys or access tokens. => {0} czyta Twoje klucze lub tokeny dostępu.
+{0} runs inside {1}, which other programs use too, so it cannot be cut off alone. Select {1} on the list to block everything that runs in it. => {0} działa wewnątrz {1}, z którego korzystają też inne programy, więc nie da się odciąć samego agenta. Zaznacz na liście {1}, żeby zablokować wszystko, co w nim działa.
 {0} took remote control of your browser. => {0} przejmuje zdalną kontrolę nad Twoją przeglądarką.
 {0} wants to use the camera. => {0} chce użyć kamery.
 {0} wants to use the microphone. => {0} chce użyć mikrofonu.

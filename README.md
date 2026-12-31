@@ -67,7 +67,7 @@ If you turn it on, Straznik also takes autostart away by itself from new program
 - A line is marked as worth checking when the author of the program is unknown, the program runs from Downloads or a temporary folder, or a Store app has not used the camera, microphone or location for more than 90 days. That is a guess, not proof of anything.
 - What apps did is recorded only while file protection is on, and kept for 90 days on your computer: kinds of files, addresses and amounts, never file names. For browsers only the amount is kept, because the addresses would be your browsing history. You can delete the record in Settings.
 
-The list of apps can be narrowed down to AI apps. For those the card also shows what the programs they started did, for example a script run by an assistant. Straznik knows AI apps by the name of their program; agents that run inside Node.js or Python are not recognised.
+The list of apps can be narrowed down to AI apps. For those the card also shows what the programs they started did, for example a script run by an assistant. Straznik knows AI apps by the name of their program. Agents that run inside Node.js or Python, such as Gemini CLI or Aider, are recognised by the folder of their package and have a card of their own. The list is in [Scripts.cs](src/Scripts.cs).
 
 ### Working with Microsoft Defender
 
@@ -139,10 +139,10 @@ The File protection tab also counts warnings, frozen programs and how often you 
 ## What it cannot do
 
 - **It cannot see the contents of what is sent.** Traffic is encrypted. Straznik infers from which files were read and how much was sent afterwards. Looking inside would mean intercepting all your traffic, including banking, so it does not do that.
-- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got 1 to 3 KB out, and simulated ransomware destroyed about 10 of 300 files before it was stopped. Keep backups.
+- **It reacts, it does not prevent.** Windows reports file reads with a short delay, so a fast program may send some data before it is frozen. In our tests decoys got up to 4 KB out, and simulated ransomware destroyed 7 to 13 of 300 files before it was stopped. Keep backups.
 - **The camera lock depends on Windows recording the use.** A program with administrator rights or its own driver can avoid that. The record is also kept where ordinary programs can change it, so malware written to fool Straznik could hide its use of the camera. The microphone stays muted either way, and if something unmutes it, Straznik mutes it again and tells you. If this worries you, turn the devices off completely. Parts of Windows are not frozen, only reported.
 - It does not block reads of computer identifiers. That needs a kernel driver signed by Microsoft.
-- It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed.
+- It can be wrong. A backup tool may look like a thief, and a careful thief may stay unnoticed. [MEASUREMENTS.md](MEASUREMENTS.md) shows how it did with about 60 ordinary apps.
 - It does not see code injected into a program that is allowed to read the data, such as your browser.
 - The live view does not see direct Windows API or TPM calls, and the scan does not see code an app downloads at run time.
 - A program that already has administrator rights can turn Straznik off.

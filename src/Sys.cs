@@ -18,6 +18,7 @@ namespace Straznik
     public sealed class AppEntry
     {
         public string Key, Name, Root, MainExe;
+        public string Host;                     // the interpreter an AI agent runs in
         public List<int> Pids = new List<int>();
         public int Conns;
     }
@@ -272,9 +273,11 @@ namespace Straznik
                 int pid = p.Id; p.Dispose();
                 string exe = PathOf(pid);
                 if (exe == null) continue;
-                string root = RootOf(exe);
+                Ai.Agent agent = Ai.Hosts(exe) ? Ai.In(exe, CommandLine(pid), Directory.Exists) : null;
+                string root = agent != null ? agent.Root : RootOf(exe);
                 if (Unsuitable(root)) continue;
-                AppEntry a = Get(d, root, exe, null);
+                AppEntry a = agent != null ? Get(d, root, null, agent.Name) : Get(d, root, exe, null);
+                if (agent != null) a.Host = exe;
                 a.Pids.Add(pid);
                 int c; if (conns.TryGetValue(pid, out c)) a.Conns += c;
             }
@@ -295,6 +298,14 @@ namespace Straznik
                                 Get(d, loc, null, name);
                             }
                     }
+            // Agents installed with npm stay on the list when they are not running, so that you can see what they did.
+            string npm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"npm\node_modules");
+            for (int i = 0; i < Ai.Packages.GetLength(0); i++)
+            {
+                string loc = Path.Combine(npm, Ai.Packages[i, 0]);
+                if (!Directory.Exists(loc) || d.Values.Any(x => (x.Root + "\\").StartsWith(loc + "\\", StringComparison.OrdinalIgnoreCase))) continue;
+                AppEntry a = Get(d, loc, null, Ai.Packages[i, 1]); a.Host = "node.exe";
+            }
             return d.Values.OrderByDescending(a => a.Pids.Count > 0).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 

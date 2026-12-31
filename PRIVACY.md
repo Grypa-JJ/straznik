@@ -5,6 +5,7 @@
 ## What it looks at
 
 - Which program opens which file, how much it sends and to which address. This comes from Windows. Straznik does not see what is inside the connection.
+- How scripts, browsers and AI agents were started, to tell which script or agent it is. The command line itself is not saved.
 - When a program looks suspicious, Straznik reads up to 20 of the documents that program opened, to check whether they contain ID, card or account numbers, keys or passwords. It keeps the kind and the count, for example "card numbers: 2", never the numbers themselves.
 - The first part of documents that were just changed, to notice encryption.
 - The text you copy, to notice an address or account number that another program replaces. It is not saved.

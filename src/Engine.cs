@@ -16,13 +16,13 @@ namespace Straznik
         public const int WarnAt = 50, BlockAt = 80, MassFiles = 40, SlowFiles = 200, MinBroken = 3, EarlyFiles = 2000, MaxTraces = 100000;
         private static readonly TimeSpan MassWindow = TimeSpan.FromSeconds(60), SlowWindow = TimeSpan.FromHours(1), CaseLife = TimeSpan.FromHours(1), WarnQuiet = TimeSpan.FromMinutes(30);
 
-        // What happened to your documents. Processes of one unknown program share it, so starting the program again does not reset the count.
+        // What happened to your documents. Processes of one unknown program, or runs of one script, share it, so starting them again does not reset the count.
         private sealed class Papers
         {
             public Dictionary<string, DateTime> Docs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase), Changed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, int> Tested = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             public HashSet<string> Broken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            public long Bytes; public bool Mass, Slow, MassChange; public DateTime Last;
+            public long Bytes, Sent; public bool Mass, Slow, MassChange; public DateTime Last;
         }
 
         private sealed class Case
@@ -71,6 +71,7 @@ namespace Straznik
         private bool anySecrets;
 
         public Func<int, int> Parent = delegate { return 0; };
+        public Func<int, string> Job = delegate { return null; };                      // what a script interpreter is running
         public Func<int, int> HiddenFor = delegate { return 0; };                     // the program that started a browser nobody can see, or 0
         public Action<Incident, int> Joined = delegate { };                           // another process started sending for a program already reported as high risk
         public Func<ProgramFacts, Sensitive, bool> Family = delegate { return false; };       // came with the browser whose data it reads
@@ -108,7 +109,7 @@ namespace Straznik
             if (!cases.TryGetValue(pid, out c) || !c.P.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase)) 
             {
                 c = new Case(); c.P = p; cases[pid] = c;
-                Share(c);
+                Share(pid, c);
             }
             if (c.P.Pending && c.Since == null) c.Since = now;
             c.Last = c.D.Last = now;
@@ -116,15 +117,17 @@ namespace Straznik
         }
 
         // Processes of a program that is unsigned or runs from a suspicious folder count their documents together.
-        private void Share(Case c)
+        // The signature of an interpreter says nothing about the script, so its runs are counted together script by script.
+        private void Share(int pid, Case c)
         {
-            Papers d;
-            if (c.P.Pending || c.P.Signed && !c.P.RiskyPlace || c.P.Script || c.P.Tool) return;
-            if (!papers.TryGetValue(c.P.Path, out d)) { papers[c.P.Path] = c.D; return; }
+            Papers d; string key = c.P.Path;
+            if (c.P.Pending || c.P.Tool || c.P.Signed && !c.P.RiskyPlace && !c.P.Script) return;
+            if (c.P.Script) { string job = Job(pid); if (job == null) return; key += "|" + job; }
+            if (!papers.TryGetValue(key, out d)) { papers[key] = c.D; return; }
             if (d == c.D) return;
             foreach (KeyValuePair<string, DateTime> x in c.D.Docs) d.Docs[x.Key] = x.Value;
             foreach (KeyValuePair<string, DateTime> x in c.D.Changed) d.Changed[x.Key] = x.Value;
-            d.Broken.UnionWith(c.D.Broken); d.Bytes += c.D.Bytes; d.Mass |= c.D.Mass; d.Slow |= c.D.Slow; d.MassChange |= c.D.MassChange;
+            d.Broken.UnionWith(c.D.Broken); d.Bytes += c.D.Bytes; d.Sent += c.D.Sent; d.Mass |= c.D.Mass; d.Slow |= c.D.Slow; d.MassChange |= c.D.MassChange;
             c.D = d;
         }
 
@@ -138,7 +141,7 @@ namespace Straznik
             else c.Since = null;
             c.P = p;
             if (Ignored(pid, p) || p.Windows && !p.Script && !p.Tool) { cases.Remove(pid); return false; }
-            Share(c);
+            Share(pid, c);
             KeyValuePair<string, Sensitive>[] later = c.Later.ToArray(); c.Later.Clear();
             foreach (KeyValuePair<string, Sensitive> x in later) Note(pid, p, x.Key, x.Value, now);
             return true;
@@ -229,7 +232,7 @@ namespace Straznik
 
         private void Sent(int pid, Case c, int bytes, string ip, DateTime now)
         {
-            c.Sent += bytes; c.Last = now; c.Dirty = true;
+            c.Sent += bytes; c.D.Sent += bytes; c.Last = now; c.Dirty = true;
             if (c.Ips.Count < 30) c.Ips.Add(ip);
             if ((now - c.LastEval).TotalMilliseconds >= 100) Evaluate(pid, c, now);
         }
@@ -332,7 +335,10 @@ namespace Straznik
             List<Reason> r = new List<Reason>();
             bool packed = c.Secrets.Count > 0 && c.Secrets.Keys.All(k => k == Kind.Archive), broken = c.Broken.Count >= MinBroken;
             // A password fits in a kilobyte. Packed documents do not, and most programs send a little now and then.
-            bool sending = c.Sent >= 1024 && (!packed || c.Sent >= Math.Min(65536, c.ArchiveBytes / 4));
+            // Documents are counted for all runs together, so what those runs sent is added up as well, but it matters only when it could contain the documents.
+            // Text shrinks to a fraction of its size in an archive, so after reading many files less is enough.
+            bool enough = c.Docs.Count > 0 && c.Secrets.Count == 0 && c.D.Sent >= 1024 && (c.D.Sent >= Math.Min(5L * 1024 * 1024, c.DocBytes / 2) || c.Many && c.D.Sent >= Math.Max(65536, c.DocBytes / 8));
+            bool sending = enough || c.Sent >= 1024 && (!packed || c.Sent >= Math.Min(65536, c.ArchiveBytes / 4));
 
             bool first = true;
             foreach (KeyValuePair<Kind, string> k in c.Secrets.OrderByDescending(x => Weight(x.Key))) { r.Add(new Reason(k.Value, first ? Weight(k.Key) : 20)); first = false; }
@@ -345,9 +351,8 @@ namespace Straznik
             {
                 if (c.Mass) r.Add(new Reason(L.F("Read at least {0} of your documents or photos within a minute.", MassFiles), 30));
                 else if (c.Slow) r.Add(new Reason(L.F("Read at least {0} of your documents or photos within an hour.", SlowFiles), 20));
-                // Text shrinks to a fraction of its size in an archive, so after reading many files less is enough.
-                if (sending && c.Secrets.Count == 0 && (c.Sent >= Math.Min(5L * 1024 * 1024, c.DocBytes / 2) || c.Many && c.Sent >= Math.Max(65536, c.DocBytes / 8)))
-                    r.Add(new Reason(L.F("After reading documents ({0}) sent {1}, enough to contain them.", Size(c.DocBytes), Size(c.Sent)), 25));
+                if (enough)
+                    r.Add(new Reason(L.F("After reading documents ({0}) sent {1}, enough to contain them.", Size(c.DocBytes), Size(c.D.Sent)), 25));
                 if (sending && (c.Many || !c.P.Signed || c.P.RiskyPlace))
                     foreach (string d in c.Docs.Keys.ToArray())
                     {
@@ -386,7 +391,7 @@ namespace Straznik
             }
 
             Incident i = new Incident();
-            i.When = now; i.Pid = pid; i.Program = c.P; i.Risk = risk; i.Score = score; i.Reasons = r; i.Sent = c.Sent; i.Broken = broken ? c.Broken.Count : 0;
+            i.When = now; i.Pid = pid; i.Program = c.P; i.Risk = risk; i.Score = score; i.Reasons = r; i.Sent = enough ? c.D.Sent : c.Sent; i.Broken = broken ? c.Broken.Count : 0;
             i.Files.AddRange(c.SecretFiles); i.Files.AddRange(c.Docs.Keys.Take(100));
             i.Changed.AddRange(c.Broken); i.Changed.AddRange(c.Changed.Keys.Where(x => !c.Broken.Contains(x)).Take(100));
             foreach (KeyValuePair<string, List<string>> f in c.Found) i.Samples.Add(f.Key + ": " + string.Join(", ", f.Value.ToArray()));
@@ -533,10 +538,22 @@ namespace Straznik
                 });
             engine.Joined = delegate(Incident i, int pid) { if (i.Frozen) Blocker.FreezeHelper(i, pid); };
             engine.Parent = ParentOf;
+            engine.Job = JobOf;
             engine.Family = delegate(ProgramFacts p, Sensitive s) { return Facts.Family(p, s.Owners, delegate(string f) { return File.Exists(f) ? Facts.OfFile(f, 3000) : null; }); };
             engine.HiddenFor = delegate(int pid) { int o; return hidden.Count > 0 && (hidden.TryGetValue(pid, out o) || hidden.TryGetValue(ParentOf(pid), out o)) ? o : 0; };
             engine.FullName = delegate(string p) { return Sys.LongPath(DosPath(p)); };
             engine.IsBroken = delegate(string p) { return Patience.Try(delegate { return Damage.IsBroken(DosPath(p)); }, false, 1000); };
+        }
+
+        // The script an interpreter runs. A short run may be over before its command line can be read: then the last known script with the same parent counts.
+        private readonly Dictionary<string, string> lastJobs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private string JobOf(int pid)
+        {
+            int parent = ParentOf(pid); string from = PathOf(pid) + "|" + parent, job = Scripts.Of(Sys.CommandLine(pid)), last;
+            if (job == null) return lastJobs.TryGetValue(from, out last) ? last : "|" + parent;
+            if (job.Length == 0) job = "|" + parent;                    // code in the command line: only runs with the same parent belong together
+            if (lastJobs.Count > 2000) lastJobs.Clear();
+            return lastJobs[from] = job;
         }
 
         // Short-lived programs may be gone before they are rated, so their paths are remembered from the start event.
@@ -649,13 +666,14 @@ namespace Straznik
             {
                 if (programs.Count > 5000) programs.Clear();
                 programs[i.Pid] = d = new Doer();
-                d.Path = PathOf(i.Pid);
+                bool ai;
+                d.Path = AppOf(i.Pid, out ai);
                 if (d.Path == null) return;
                 d.File = System.IO.Path.GetFileName(d.Path);
                 d.Windows = d.Path.StartsWith(Sys.WindowsDir + "\\", StringComparison.OrdinalIgnoreCase);
-                if (!d.Windows) Log.Version(d.Path, Patience.Try(delegate { return System.Diagnostics.FileVersionInfo.GetVersionInfo(d.Path).FileVersion; }, null, 1000), now);
-                if (!Ai.Is(d.Path) && !FileRules.Browsers.Contains(d.File, StringComparer.OrdinalIgnoreCase))
-                    for (int n = 0, p = ParentOf(i.Pid); n < 8 && p > 4; n++, p = ParentOf(p)) { string x = PathOf(p); if (x == null) break; if (Ai.Is(x)) { d.Boss = x; break; } }
+                if (!d.Windows && !Ai.Hosts(d.Path)) Log.Version(d.Path, Patience.Try(delegate { return System.Diagnostics.FileVersionInfo.GetVersionInfo(d.Path).FileVersion; }, null, 1000), now);
+                if (!ai && !FileRules.Browsers.Contains(d.File, StringComparer.OrdinalIgnoreCase))
+                    for (int n = 0, p = ParentOf(i.Pid); n < 8 && p > 4; n++, p = ParentOf(p)) { bool boss; string x = AppOf(p, out boss); if (x == null) break; if (boss) { d.Boss = x; break; } }
             }
             if (d.Path == null) return;
             if (d.Boss != null) Log.Via(d.Boss, d.File, i.W == What.Read ? i.S : null, i.N, now);
@@ -664,6 +682,17 @@ namespace Straznik
         }
 
         private sealed class Doer { public string Path, File, Boss; public bool Windows; }                          // Boss: the AI app that started it
+
+        // What the program is remembered as. An AI agent inside Node.js or Python has a card of its own, so it is remembered in the folder of the agent.
+        private string AppOf(int pid, out bool ai)
+        {
+            string x = PathOf(pid); ai = Ai.Is(x);
+            if (!Ai.Hosts(x)) return x;
+            Ai.Agent a = Ai.In(x, Sys.CommandLine(pid), Directory.Exists);
+            if (a == null) return x;
+            ai = true; return System.IO.Path.Combine(a.Root, System.IO.Path.GetFileName(x));
+        }
+
         private string PathOf(int pid) { Proc q; return procs.TryGetValue(pid, out q) && q.Path != null ? Sys.LongPath(q.Path) : Sys.PathOf(pid); }
 
         // A browser without a window sends whatever the program that started it wants, so its traffic counts for that program.
