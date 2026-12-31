@@ -77,6 +77,13 @@ namespace Straznik
         // The agent that runs inside this interpreter, or null.
         public static Agent In(string exe, string cmd, Func<string, bool> folder)
         {
+            // Anyone can write anything into a command line, also paths that cannot exist.
+            try { return Find(exe, cmd, folder); }
+            catch (ArgumentException) { return null; } catch (NotSupportedException) { return null; } catch (IOException) { return null; }
+        }
+
+        private static Agent Find(string exe, string cmd, Func<string, bool> folder)
+        {
             string s = Hosts(exe) ? Scripts.Of(cmd) : null;
             if (string.IsNullOrEmpty(s) || s.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
             for (int i = 0; i < Packages.GetLength(0); i++)

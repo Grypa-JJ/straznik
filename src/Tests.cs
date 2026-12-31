@@ -122,9 +122,13 @@ namespace Straznik
             Directory.CreateDirectory(dir);
             string oldStore = Store.Dir;
             Store.Dir = Path.Combine(dir, "data");
-            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
+            try { Matching(); Encryption(); Scans(dir); Live(); Rating(); Chains(); Patient(); Observing(); Ransom(dir); Sampling(dir); Events(); Reporting(); Freezing(dir); FarAway(dir); Gate(); GateForReal(dir); Clip(); Startup(dir); Language(); Rights(dir); Acts(); Quiet(); Cards(); Shields(); Taking(dir); OwnSafety(dir); SystemCalls(); }
             catch (Exception ex) { Check("exception: " + ex, false); }
-            finally { Store.Dir = oldStore; Directory.Delete(dir, true); }
+            finally
+            {
+                Store.Dir = oldStore;
+                try { Directory.Delete(@"\\?\" + dir, true); } catch (IOException ex) { Check("cleanup: " + ex.Message, false); } catch (UnauthorizedAccessException ex) { Check("cleanup: " + ex.Message, false); }
+            }
             return t.Finish(outFile);
         }
 
@@ -635,6 +639,10 @@ namespace Straznik
                 && agent(@"C:\n\node.exe", "\"C:\\n\\node.exe\" --no-warnings \"C:\\a b\\node_modules\\.pnpm\\x\\node_modules\\@openai\\codex\\bin\\codex.js\"") == @"Codex CLI|C:\a b\node_modules\.pnpm\x\node_modules\@openai\codex");
             Check("ai: agents inside Python are recognised when their package is installed", agent(@"C:\Py\python.exe", "\"C:\\Py\\python.exe\" \"C:\\Py\\Scripts\\aider.exe\" --file main.py") == @"Aider|C:\Py\Lib\site-packages\aider"
                 && agent(@"C:\Py\python.exe", "python -m aider") == @"Aider|C:\Py\Lib\site-packages\aider" && agent(@"D:\Other\python.exe", "python -m aider") == null);
+            string deep = @"C:\" + string.Join("\\", Enumerable.Repeat("abcdefgh", 31).ToArray()); bool calm = true;
+            foreach (string odd in new string[] { "python " + deep + "\\aider", "python C:\\a:b\\aider", "python C:\\con\\..\\aider", "\"" + deep + deep.Substring(2) + "\\p.exe\" -m aider", "\\\\?\\C:\\p -m aider", "\"\" -m aider", "python \"\0\\aider\"", "node " + deep + deep.Substring(2) + "\\node_modules\\cline\\x.js" })
+                try { agent(@"C:\Py\python.exe", odd); agent(deep + deep.Substring(2) + @"\node.exe", odd); } catch (Exception ex) { calm = false; t.Info(ex.GetType().Name + " for " + odd.Substring(0, Math.Min(40, odd.Length))); }
+            Check("ai: a strange command line does no harm", calm);
             Check("ai: other scripts and programs are not agents", agent(@"C:\n\node.exe", "node C:\\w\\node_modules\\cline-like\\x.js") == null && agent(@"C:\n\node.exe", "node node_modules\\cline\\x.js") == null && agent(@"C:\n\node.exe", null) == null
                 && agent(@"C:\n\notepad.exe", "notepad C:\\u\\node_modules\\cline\\x.js") == null && agent(@"C:\n\node.exe", "node \"C:\\a|b\\node_modules\\cline\\x.js\"") == null);
             Check("ai: known apps are recognised by the program name, others are not", Ai.Is(@"C:\x\Claude.exe") && Ai.Is(@"C:\x\ollama app.exe") && !Ai.Is(@"C:\x\claude.exe.txt") && !Ai.Is(@"C:\claude\notepad.exe") && !Ai.Is(null));
@@ -846,6 +854,35 @@ namespace Straznik
         }
 
         // Ordinary work must stay quiet. Every case here was a false alarm on a real app at first.
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(string exe, StringBuilder cmd, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr env, string dir, IntPtr[] start, IntPtr[] made);
+
+        // Windows allows paths longer than 260 characters, and many programs stumble over them. A thief could live there.
+        private static void FarAway(string dir)
+        {
+            string far = Path.Combine(dir, "far"); for (int i = 0; i < 5; i++) far += "\\" + new string((char)('a' + i), 60);
+            string exe = far + @"\thief.exe", native = far + @"\native.exe", doc = far + @"\report.docx"; Process p = null;
+            try
+            {
+                Directory.CreateDirectory(@"\\?\" + far); File.Copy(Process.GetCurrentProcess().MainModule.FileName, @"\\?\" + exe); File.WriteAllBytes(@"\\?\" + doc, Random(20000, 9));
+                File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), @"\\?\" + native);        // .NET programs do not start from there, others do
+                Check("long path: an encrypted document is noticed", Damage.IsBroken(doc));
+                ProgramFacts f = null; bool known = false;
+                for (int i = 0; i < 100 && !known; i++) { f = Facts.Soon(exe); known = !f.Pending; if (!known) Thread.Sleep(50); }
+                Check("long path: a program without a signature counts as unsigned", known && !f.Signed && f.File == "thief.exe");
+                IntPtr[] start = new IntPtr[13], made = new IntPtr[3]; start[0] = new IntPtr(104);         // STARTUPINFO and PROCESS_INFORMATION of 64-bit Windows
+                if (!CreateProcessW(@"\\?\" + native, new StringBuilder("native.exe -n 20 127.0.0.1"), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, dir, start, made)) throw new System.ComponentModel.Win32Exception();
+                p = Process.GetProcessById((int)(made[2].ToInt64() & 0xffffffff));
+                string seen = Sys.PathOf(p.Id); t.Info("Windows calls it " + (seen == null ? "nothing" : seen.Substring(0, 12) + "..., " + seen.Length + " characters"));
+                List<AppEntry> apps = null; string error = "";
+                try { apps = Sys.Apps(); } catch (Exception ex) { error = ex.GetType().Name; }
+                Check("long path: the list of apps shows a program that runs from there " + error, apps != null && apps.Any(a => a.Pids.Contains(p.Id)));
+                Check("long path: such a program can be frozen", seen != null && Blocker.Freeze(p.Id, seen) && Blocker.Resume(p.Id, seen));
+            }
+            catch (Exception ex) { Check("long path: " + ex.GetType().Name + " " + ex.Message, false); }
+            finally { if (p != null) { try { p.Kill(); p.WaitForExit(3000); } catch (System.ComponentModel.Win32Exception) { } p.Dispose(); } }
+        }
+
         private static void Quiet()
         {
             ProgramFacts plain = Prog("7z.exe", false, false), risky = Prog("setup.exe", false, true), signed = Prog("photo.exe", true, false);

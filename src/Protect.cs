@@ -37,7 +37,7 @@ namespace Straznik
 
         private static string KeyOf(string path)
         {
-            try { FileInfo fi = new FileInfo(path); return path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; } catch (IOException) { return path; }
+            try { FileInfo fi = new FileInfo(Sys.Far(path)); return path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; } catch (IOException) { return path; }
         }
 
         // The size and the date can be forged, so what is known about a file that ordinary programs can replace is checked again.
@@ -164,7 +164,7 @@ namespace Straznik
             // A signed program is recognised by publisher and name (survives updates), an unsigned one by its contents.
             if (p.Signed) return "signed|" + p.Signature + "|" + p.File.ToLowerInvariant();
             using (SHA256 sha = new SHA256Cng())
-            using (FileStream fs = new FileStream(p.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (FileStream fs = new FileStream(Sys.Far(p.Path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 return "sha256|" + BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
         }
 

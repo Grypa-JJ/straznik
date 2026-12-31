@@ -116,6 +116,9 @@ namespace Straznik
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern int GetLongPathNameW(string shortPath, StringBuilder longPath, int max);
 
+        // Most programs, and Windows itself without a special setting, stop at 260 characters. With this prefix a file further down can be opened too.
+        public static string Far(string p) { return p != null && p.Length >= 240 && p[1] == ':' ? @"\\?\" + p : p; }
+
         public static string LongPath(string p)
         {
             if (p.IndexOf('~') < 0) return p;
@@ -344,6 +347,7 @@ namespace Straznik
         // Whether the file has a place for a signature at all. Reads only the beginning, so it is quick for a file of any size. Says nothing about whether the signature is good.
         public static bool CarriesSignature(string exe)
         {
+            exe = Far(exe);
             byte[] b = new byte[4096]; int n = 0, r;
             using (FileStream fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
             return CarriesSignature(b, n);
@@ -360,6 +364,7 @@ namespace Straznik
 
         public static string Signature(string exe)
         {
+            exe = Far(exe);
             if (exe == null || !File.Exists(exe)) return "unknown";
             FileInfoW f = new FileInfoW();
             f.cb = (uint)Marshal.SizeOf(typeof(FileInfoW)); f.path = exe;

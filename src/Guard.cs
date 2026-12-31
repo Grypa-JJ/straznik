@@ -98,7 +98,7 @@ namespace Straznik
         {
             try
             {
-                string ext = Path.GetExtension(path).ToLowerInvariant();
+                path = Sys.Far(path); string ext = Path.GetExtension(path).ToLowerInvariant();
                 if (FileRules.InCloud(path)) return new List<string>();
                 using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {

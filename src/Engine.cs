@@ -422,7 +422,7 @@ namespace Straznik
         {
             try
             {
-                string f = path;
+                path = Sys.Far(path); string f = path;
                 if (!File.Exists(f))
                 {
                     string dir = Path.GetDirectoryName(path);           // renamed by adding an extension: report.docx -> report.docx.locked
@@ -529,7 +529,7 @@ namespace Straznik
         public GuardSession(string name, Func<ProgramFacts, bool> trusted, Action<Incident> report)
         {
             this.name = name;
-            engine = new GuardEngine(FactsOf, delegate(ProgramFacts p) { return Patience.Try(delegate { return trusted(p); }, false, 3000); }, delegate(string p) { return Patience.Try(delegate { return new FileInfo(DosPath(p)).Length; }, 0L, 1000); },
+            engine = new GuardEngine(FactsOf, delegate(ProgramFacts p) { return Patience.Try(delegate { return trusted(p); }, false, 3000); }, delegate(string p) { return Patience.Try(delegate { return new FileInfo(Sys.Far(DosPath(p))).Length; }, 0L, 1000); },
                 delegate(string p) { return Patience.Try(delegate { return Sampler.CheckFile(DosPath(p)); }, new List<string>(), 1500); }, delegate(Incident i)
                 {
                     for (int k = 0; k < i.Addresses.Count; k++) { string n; if (names.TryGetValue(i.Addresses[k], out n)) i.Addresses[k] = n + " (" + i.Addresses[k] + ")"; }

@@ -19,6 +19,8 @@ namespace Straznik
         [STAThread]
         private static int Main(string[] args)
         {
+            // Without this .NET refuses paths longer than 260 characters, and a thief could live there.
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             string mode = args.Length > 0 ? args[0] : "";
             switch (mode)
             {
