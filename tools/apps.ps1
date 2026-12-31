@@ -97,6 +97,14 @@ $groups = @{
         (App 'Steam' 'steam-client' 'Valve.Steam' "$px\Steam\steam.exe" '')
         (App 'Epic Games Launcher' 'epicgameslauncher' 'EpicGames.EpicGamesLauncher' "$px\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe|$pf\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" '')
         (App 'qBittorrent' 'qbittorrent' 'qBittorrent.qBittorrent' "$pf\qBittorrent\qbittorrent.exe" ''))
+    sync = @(
+        (App 'OneDrive' '' 'Microsoft.OneDrive' "$la\Microsoft\OneDrive\OneDrive.exe|$pf\Microsoft OneDrive\OneDrive.exe" '')
+        (App 'MEGAsync' 'megasync' 'Mega.MEGASync' "$la\MEGAsync\MEGAsync.exe|$pf\MEGAsync\MEGAsync.exe" '')
+        (App 'pCloud Drive' 'pcloud' 'pCloudAG.pCloudDrive' "$pf\pCloud Drive\pCloud.exe" '')
+        (App 'Box Drive' 'box-drive' 'Box.Box' "$pf\Box\Box\Box.exe" '')
+        (App 'Proton Drive' 'protondrive' 'Proton.ProtonDrive' "$pf\Proton\Drive\ProtonDrive.exe|$la\Programs\Proton\Drive\ProtonDrive.exe" '')
+        (App 'FreeFileSync' 'freefilesync' '' "$pf\FreeFileSync\FreeFileSync.exe" '')
+        (App 'Kopia' 'kopiaui' 'Kopia.KopiaUI' "$la\Programs\KopiaUI\KopiaUI.exe|$pf\KopiaUI\KopiaUI.exe" ''))
 }
 
 function Find($patterns) { foreach ($p in $patterns -split '\|') { $f = Get-Item $p -ErrorAction SilentlyContinue | Select-Object -Last 1; if ($f) { return $f.FullName } } }

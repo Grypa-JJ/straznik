@@ -5,7 +5,7 @@ on:
     inputs:
       groups:
         description: 'Which groups to run, as a JSON list'
-        default: '["talk","backup","dev","media","ai","load"]'
+        default: '["talk","backup","dev","media","ai","sync","load"]'
 permissions:
   contents: read
 jobs:
