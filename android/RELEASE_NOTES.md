@@ -24,7 +24,7 @@ To check first that the file was made from this source code: `gh attestation ver
 
 - Android does not let any app freeze another one, take away its permissions or cover the camera. Straznik opens the right page of Android settings instead.
 - Android allows one VPN at a time. Next to another VPN, cutting off does not work.
-- After the phone starts, the apps you cut off have internet until Android wakes Straznik up. On emulators that took up to half a minute.
+- After the phone starts, the apps you cut off have internet until Android wakes Straznik up. On emulators that took up to 40 seconds.
 - Some phones stop apps to save power. Use **Phone > Do not put me to sleep**.
 - Not checked yet: real phones, battery use, the microphone.
 
