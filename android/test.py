@@ -99,6 +99,7 @@ def show():
 
 
 def fresh():
+    shell('logcat -b crash -c')
     adb('uninstall', DECOY)
     adb('uninstall', APP)
     shell('settings delete secure enabled_accessibility_services')
@@ -162,6 +163,8 @@ def trojan():
 def pages():
     looks = [('en', 'no', '1.0'), ('pl', 'no', '1.0'), ('pl', 'yes', '1.5')] if API >= 33 else [('en', 'no', '1.0'), ('en', 'yes', '1.5')]
     names = {'en': ('On duty', 'Apps', 'Events', 'Phone', 'What I cannot do'), 'pl': ('Na warcie', 'Aplikacje', 'Zdarzenia', 'Telefon', 'Czego nie umiem')}
+    adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
+    until(lambda: 'Settings' in notes(), 20)
     for lang, night, size in looks:
         if API >= 33:
             shell('cmd locale set-app-locales %s --locales %s' % (APP, lang))
@@ -172,28 +175,42 @@ def pages():
             tap(name)
             opened.append(name in words())
             shot('%s-%s-%d' % (lang, 'night' if night == 'yes' else 'day', i))
+            if i == 1:
+                tap('Settings')            # the decoy uses this name
+                opened.append(DECOY in words())
+                shot('%s-%s-card' % (lang, 'night' if night == 'yes' else 'day'))
+                shell('input keyevent KEYCODE_BACK')
         for _ in range(5):
             shell('input swipe 500 1500 500 300 200')
         opened.append(names[lang][4] in words())
         shot('%s-%s-4' % (lang, 'night' if night == 'yes' else 'day'))
         check('all pages open: %s, dark %s, letters %s' % (lang, night, size), all(opened), opened)
     shell('cmd uimode night no; settings put system font_scale 1.0')
+    adb('uninstall', DECOY)
     if API >= 33:
         shell('cmd locale set-app-locales %s --locales en' % APP)
 
 
 def camera():
-    shell('am start -a android.media.action.STILL_IMAGE_CAMERA')
-    used = until(lambda: 'Camera ID' in shell('dumpsys media.camera | grep "Camera ID:.*Client"') or 'Device 0 is open' in shell('dumpsys media.camera'), 25)
-    if not used:
+    adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
+    shell('pm grant %s android.permission.CAMERA' % DECOY)
+    taken = lambda: re.search(r'Device \d+ is open', shell('dumpsys media.camera'))
+    shell('am start -n %s/.Shoot --ei seconds 6' % DECOY)
+    if not until(taken, 8):
         print('      no camera on this emulator, skipped')
-        return
-    time.sleep(6)
-    shell('input keyevent KEYCODE_HOME')
-    time.sleep(3)
-    show()
-    tap('Events')
-    check('the use of the camera is written down', sees('The camera was used', 'Android does not say by whom'), words())
+    else:
+        until(lambda: not taken(), 15)
+        show()
+        tap('Events')
+        check('the use of the camera is written down', sees('The camera was used', 'Android does not say by whom'), words())
+        check('with the screen on there is no alarm', 'the screen is off' not in notes(), notes())
+        shell('am start -n %s/.Shoot --ei seconds 20 --ez stay true' % DECOY)
+        until(taken, 8)
+        shell('input keyevent KEYCODE_SLEEP')
+        check('the camera with a dark screen is an alarm', until(lambda: 'The camera is on, and the screen is off' in notes(), 20), notes())
+        shell('input keyevent KEYCODE_WAKEUP')
+        shell('wm dismiss-keyguard')
+    adb('uninstall', DECOY)
 
 
 def restart():

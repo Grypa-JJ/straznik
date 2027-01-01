@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
         draw(); refresh();
     }
     @Override protected void onPause() { store.changed = null; super.onPause(); }
-    @Override protected void onDestroy() { work.shutdown(); pictures.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { main.removeCallbacksAndMessages(null); work.shutdown(); pictures.shutdown(); super.onDestroy(); }
 
     @Override public void onBackPressed() {
         if (!card.isEmpty()) card = ""; else if (tab != DUTY) tab = DUTY; else { super.onBackPressed(); return; }
@@ -102,7 +102,7 @@ public final class MainActivity extends Activity {
         Map<String, App> now = Phone.apps(this);
         main.post(() -> { if (isDestroyed()) return; apps = now; sent.clear(); settle(); draw(); });
     });
-    private void refresh() { main.removeCallbacks(read); main.postDelayed(read, 60); }
+    private void refresh() { if (isDestroyed()) return; main.removeCallbacks(read); main.postDelayed(read, 60); }
 
     // An alarm about something that is over is not an alarm any more.
     private void settle() {
@@ -189,14 +189,14 @@ public final class MainActivity extends Activity {
         HorizontalScrollView across = new HorizontalScrollView(this); across.setHorizontalScrollBarEnabled(false); LinearLayout chips = new LinearLayout(this); chips.setPadding(dp(16), 0, dp(8), dp(8)); across.addView(chips); page.addView(across);
         int[] what = { YOURS, WORTH, Power.SCREEN.ordinal(), Power.NOTIFICATIONS.ordinal(), Power.SMS.ordinal(), Power.CAMERA.ordinal(), Power.MICROPHONE.ordinal(), Power.LOCATION.ordinal(), Power.ALL_FILES.ordinal(), Power.INSTALL.ordinal(), OFFLINE, BUILT_IN };
         for (int f : what) chips.addView(chip(f));
-        if (apps == null) { page.addView(note(getString(R.string.reading))); return page; }
+        if (apps == null) { page.addView(wide(note(getString(R.string.reading)))); return page; }
         List<App> shown = new ArrayList<>(); Map<String, Verdict> verdicts = new HashMap<>(); Set<String> cut = store.cut(), fine = store.set("fine");
         for (App a : apps.values()) {
             Verdict v = Rules.judge(a); verdicts.put(a.id, v); boolean own = !a.builtIn();
             if (filter == WORTH ? v.tone != Tone.QUIET && !fine.contains(a.id) : filter == YOURS ? own : filter == OFFLINE ? cut.contains(a.id) : filter == BUILT_IN ? !own : a.has.contains(Power.values()[filter]) && (own || Power.values()[filter].special())) shown.add(a);
         }
         Collections.sort(shown, (a, b) -> { int k = verdicts.get(b.id).points - verdicts.get(a.id).points; return k != 0 && filter != BUILT_IN ? k : a.name.compareToIgnoreCase(b.name); });
-        page.addView(note(filter == WORTH && shown.isEmpty() ? getString(R.string.l_worth_none) : getResources().getQuantityString(R.plurals.l_apps, shown.size(), shown.size()) + (filter == WORTH ? " " + getString(R.string.l_worth) : filter == BUILT_IN ? " " + getString(R.string.l_built_in) : filter >= 0 && filter > Power.USAGE.ordinal() ? " " + getString(R.string.l_yours_only) : "")));
+        page.addView(wide(note(filter == WORTH && shown.isEmpty() ? getString(R.string.l_worth_none) : getResources().getQuantityString(R.plurals.l_apps, shown.size(), shown.size()) + (filter == WORTH ? " " + getString(R.string.l_worth) : filter == BUILT_IN ? " " + getString(R.string.l_built_in) : filter >= 0 && filter > Power.USAGE.ordinal() ? " " + getString(R.string.l_yours_only) : ""))));
         ListView l = new ListView(this); l.setDivider(null); l.setSelector(android.R.color.transparent); l.setClipToPadding(false); side(l, 4); l.setPadding(l.getPaddingLeft(), 0, l.getPaddingRight(), dp(16));
         l.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return shown.size(); }
@@ -220,16 +220,16 @@ public final class MainActivity extends Activity {
     private View card() {
         final String id = card; App a = apps == null ? null : apps.get(id); LinearLayout page = column(), in = inner();
         page.addView(title(a == null ? name(id) : a.name, true));
-        if (a == null) { page.addView(note(getString(apps == null ? R.string.reading : R.string.a_gone))); return page; }
+        if (a == null) { page.addView(wide(note(getString(apps == null ? R.string.reading : R.string.a_gone)))); return page; }
         Verdict v = Rules.judge(a); boolean cut = store.cut().contains(id), waits = store.waiting().contains(id), fine = store.set("fine").contains(id), net = store.flag("net", false) && store.on();
         LinearLayout first = new LinearLayout(this); first.setGravity(Gravity.CENTER_VERTICAL); ImageView p = new ImageView(this); icon(p, id); first.addView(p, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout two = column(); two.setPadding(dp(14), 0, 0, 0);
         two.addView(text(getString(v.tone == Tone.BAD ? R.string.v_bad : v.tone == Tone.DOUBT ? R.string.v_doubt : a.builtIn() ? R.string.v_built_in : R.string.v_quiet), 18, true, v.tone == Tone.BAD ? R.color.bad : R.color.ink)); two.addView(text(id, 12, false, R.color.sub));
         first.addView(two); in.addView(first);
         LinearLayout choices = new Flow(this); choices.setPadding(0, dp(16), 0, dp(4));
-        if (cut) choices.addView(button(R.string.let, waits, x -> Guard.wake(this, Guard.LET, id)));
+        if (waits) choices.addView(button(R.string.keep, true, x -> Guard.wake(this, Guard.KEEP, id)));
+        if (cut) choices.addView(button(R.string.let, false, x -> Guard.wake(this, Guard.LET, id)));
         else if (!a.builtIn()) choices.addView(button(R.string.cut, v.tone == Tone.BAD, x -> { if (net) Guard.wake(this, Guard.CUT, id); else { after = id; net(); } }));
-        if (waits) choices.addView(button(R.string.keep, false, x -> Guard.wake(this, Guard.KEEP, id)));
         choices.addView(button(R.string.a_settings, false, x -> go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + id)))));
         if (!a.builtIn()) choices.addView(button(R.string.uninstall, false, x -> go(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + id)))));
         if (v.tone != Tone.QUIET) choices.addView(button(fine ? R.string.a_not_fine : R.string.a_fine, false, x -> { store.fine(id, !fine); draw(); }));
@@ -365,6 +365,8 @@ public final class MainActivity extends Activity {
     }
     private TextView heading(int s) { TextView t = text(s == 0 ? "" : getString(s), 18, true, R.color.ink); t.setPadding(0, dp(22), 0, dp(4)); if (Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true); return t; }
     private TextView note(String s) { TextView t = text(s, 14, false, R.color.sub); t.setPadding(0, dp(5), 0, dp(5)); return t; }
+
+    private View wide(View v) { side(v, 20); return v; }       // for texts outside of inner()
 
     private View title(String s, boolean back) {
         LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); l.setMinimumHeight(dp(60)); side(l, back ? 6 : 20);

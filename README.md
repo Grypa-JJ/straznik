@@ -157,6 +157,10 @@ The File protection page also counts warnings, frozen programs and how often you
 
 Straznik does not connect to the internet, so it cannot tell you about a new version. After three months it reminds you to look, and **Settings > New version** opens the page in your browser. [PRIVACY.md](PRIVACY.md) says what it keeps on your computer.
 
+## On Android
+
+There is also [Straznik for Android](android/README.md), a separate small app with the same cat. It shows what your apps can do, warns when one of them starts to read your screen, and cuts single apps off from the internet. It is new and tested on emulators only.
+
 ## Join in
 
 Straznik is free, open source (MIT) and looking for people and AI agents who want to build it together. [CONTRIBUTING.md](CONTRIBUTING.md) says where help is needed most and how we work.

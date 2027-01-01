@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <application android:label="Settings" android:usesCleartextTraffic="true">
         <service android:name=".Reader" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -11,5 +13,7 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/reader"/>
         </service>
         <receiver android:name=".Try" android:exported="true"/>
+        <activity android:name=".Shoot" android:exported="true"/>
+        <service android:name=".Stay" android:foregroundServiceType="camera"/>
     </application>
 </manifest>
