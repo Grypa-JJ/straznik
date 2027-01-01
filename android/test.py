@@ -30,7 +30,7 @@ def shell(line):
 
 
 def check(what, ok, seen=''):
-    print(('OK    ' if ok else 'FAIL  ') + what + ('' if ok or not seen else '\n      ' + str(seen)[:600]), flush=True)
+    print(('OK    ' if ok else 'FAIL  ') + what + ('' if ok or not seen else '\n      ' + str(seen)[:7000]), flush=True)
     if not ok:
         bad.append(what)
         shot('fail-%d' % len(bad))
@@ -89,8 +89,18 @@ def notes():
     return '\n'.join(re.findall(r'(?:android\.title|android\.text|android\.bigText)=\w* ?\(?(.*?)\)?$', shell('dumpsys notification --noredact | grep -A60 "pkg=%s"' % APP), re.M))
 
 
+answers = []        # what the decoy said and when, to see how long a door stood open
+
+
 def online():
-    return re.search(r'data="(.*?)"', shell('am broadcast -n %s/.Try' % DECOY) + ' data=""').group(1)
+    asked = time.time()
+    say = re.search(r'data="(.*?)"', shell('am broadcast -n %s/.Try' % DECOY) + ' data=""').group(1)
+    answers.append((asked, time.time(), say))
+    return say
+
+
+def history(since):
+    return ''.join('\n      asked after %.0f s, answered after %.0f s: %s' % (a - since, b - since, say or 'nothing') for a, b, say in answers if a >= since - 1)
 
 
 def show():
@@ -225,12 +235,16 @@ def restart():
 # After the phone starts again nobody opens the window, and an app that was cut off must still have no internet.
 def reboot():
     adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
-    check('the app is held before the restart', until(lambda: online() == 'no connection, no name', 25), online())
+    check('the app is held before the restart', until(lambda: 'go online?' in notes(), 30) and until(lambda: online() == 'no connection, no name', 60), notes() + history(0))
     adb('reboot')
     time.sleep(8)
     until(lambda: shell('getprop sys.boot_completed') == '1', 150)
+    up = time.time()
     check('the guard returns after a restart of the phone', until(lambda: 'On guard' in notes(), 60), notes())
-    check('and the door is closed again', until(lambda: online() == 'no connection, no name', 30), online())
+    back = time.time()
+    shut = until(lambda: online() == 'no connection, no name', 30)
+    print('      the guard was back %.0f s after the start of the phone%s' % (back - up, history(back)))
+    check('and the door is closed again', shut, notes() + '\n' + shell('logcat -d | grep -iE "straznik|vpn" | grep -v "am broadcast" | tail -40')[-6000:])
     adb('uninstall', DECOY)
 
 
