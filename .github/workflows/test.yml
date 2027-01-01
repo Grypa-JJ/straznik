@@ -2,7 +2,7 @@ name: test
 on:
   push:
     branches: ['**']
-    paths-ignore: ['**.md', 'tools/apps.ps1', 'tools/load.ps1', '.github/workflows/apps.yml']
+    paths-ignore: ['**.md', 'tools/apps.ps1', 'tools/load.ps1', '.github/workflows/apps.yml', 'android/**', '.github/workflows/android.yml']
   pull_request:
 permissions:
   contents: read

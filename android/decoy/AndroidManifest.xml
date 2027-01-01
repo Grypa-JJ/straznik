@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A harmless app that only looks like a trojan. The tests install it on an emulator to see whether Straznik notices. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.grypa_jj.decoy" android:versionCode="1" android:versionName="1">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.READ_SMS"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <application android:label="Settings" android:usesCleartextTraffic="true">
+        <service android:name=".Reader" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/reader"/>
+        </service>
+        <receiver android:name=".Try" android:exported="true"/>
+    </application>
+</manifest>

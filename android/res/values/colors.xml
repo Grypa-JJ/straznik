@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#16202B</color>
+    <color name="sub">#51606E</color>
+    <color name="line">#E6EBEF</color>
+    <color name="good">#2E8B57</color>
+    <color name="doubt">#D08A00</color>
+    <color name="bad">#B93A27</color>
+    <color name="quiet">#B4BEC7</color>
+    <color name="scene_off">#DDE2E6</color>
+    <color name="scene_calm">#CFE3F2</color>
+    <color name="scene_ask">#F6CF6A</color>
+    <color name="scene_alarm">#F3A184</color>
+    <color name="on_scene">#16202B</color>
+    <color name="on_scene_button">#FFFFFF</color>
+</resources>

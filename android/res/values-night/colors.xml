@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#12181F</color>
+    <color name="ink">#EEF2F5</color>
+    <color name="sub">#A9B5C0</color>
+    <color name="line">#26303A</color>
+    <color name="good">#4DB07A</color>
+    <color name="doubt">#E0A53A</color>
+    <color name="bad">#F08A76</color>
+    <color name="quiet">#55626E</color>
+</resources>

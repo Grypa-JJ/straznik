@@ -1,0 +1,57 @@
+name: android
+on:
+  push:
+    branches: ['**']
+    paths: ['android/**', 'look/cat.xaml', '.github/workflows/android.yml', '!**.md']
+  pull_request:
+    paths: ['android/**', 'look/cat.xaml', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rules, texts, build
+        run: python android/build.py --tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: android/out/*.apk
+  emulator:
+    name: Android ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: '8', image: 'android-26;default;x86_64' }
+          - { name: '11', image: 'android-30;google_apis;x86_64' }
+          - { name: '14', image: 'android-34;google_apis;x86_64' }
+          - { name: '15', image: 'android-35;google_apis;x86_64' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: android/out
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "system-images;${{ matrix.image }}" > sdk.log || (tail -20 sdk.log; exit 1)
+          echo no | "$tools/avdmanager" create avd -n test -k "system-images;${{ matrix.image }}" -d pixel_3a
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || (tail -40 emulator.log; exit 1)
+      - name: Test
+        run: python android/test.py --serial emulator-5554 --shots shots
+      # Made on an empty emulator, so there is nothing private in these pictures.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.name }}
+          path: shots
