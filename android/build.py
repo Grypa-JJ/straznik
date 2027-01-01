@@ -2,14 +2,17 @@
 #   python android/build.py                 the app: android/out/Straznik.apk
 #   python android/build.py --tests         also Decoy.apk, a harmless stand-in for a trojan, for test.py
 #   python android/build.py --rules         only the tests that need no Android
+#   python android/build.py --compare FILE  builds the app and tells whether a downloaded Straznik.apk holds exactly the same
 # Signed with the debug key of this computer, or with the key from STRAZNIK_KEYSTORE, STRAZNIK_KEY_ALIAS and STRAZNIK_KEY_PASS.
-import glob, os, re, shutil, subprocess, sys, zipfile
+import glob, hashlib, os, re, shutil, subprocess, sys, zipfile
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'out')
 API, MIN = 35, 26
 WINDOWS = os.name == 'nt'
+# The key of the published versions. The key itself is not in this repository and not on GitHub.
+CERTIFICATE = '9c3a866de7550543bff4947a860f4848b5050bf5ad5087d48119014e90e6072f'
 
 
 def sdk():
@@ -77,7 +80,7 @@ def apk(name, folder, assets=()):
     javac(java_files(os.path.join(folder, 'src'), gen), classes)
     jar = os.path.join(work, 'classes.jar')
     with zipfile.ZipFile(jar, 'w') as z:
-        for f in glob.glob(os.path.join(classes, '**', '*.class'), recursive=True):
+        for f in sorted(glob.glob(os.path.join(classes, '**', '*.class'), recursive=True)):
             z.write(f, os.path.relpath(f, classes).replace(os.sep, '/'))
     d8 = [java_tool('java'), '-cp', os.path.join(TOOLS, 'lib', 'd8.jar'), 'com.android.tools.r8.D8', '--release', '--min-api', MIN, '--lib', PLATFORM, '--output', work]
     run(*(d8 + [jar]))
@@ -85,7 +88,7 @@ def apk(name, folder, assets=()):
         z.write(os.path.join(work, 'classes.dex'), 'classes.dex')
     aligned, out = os.path.join(work, 'aligned.apk'), os.path.join(OUT, name + '.apk')
     run(native('zipalign'), '-f', '-p', '4', base, aligned)
-    run(java_tool('java'), '-jar', os.path.join(TOOLS, 'lib', 'apksigner.jar'), 'sign', *key(), '--v4-signing-enabled', 'false', '--out', out, aligned)
+    run(java_tool('java'), '-jar', os.path.join(TOOLS, 'lib', 'apksigner.jar'), 'sign', *key(), '--min-sdk-version', MIN, '--v1-signing-enabled', 'false', '--v4-signing-enabled', 'false', '--out', out, aligned)
     print('%s  %d KB' % (os.path.relpath(out), os.path.getsize(out) // 1024))
 
 
@@ -119,6 +122,26 @@ def check_promise():
     print('no INTERNET permission')
 
 
+# The published file is signed on the computer of the author. So anybody can check that it was made from this source code:
+# everything inside except the signature has to be the same, byte by byte.
+def compare(published):
+    def inside(path):
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            if len(names) != len(set(names)):
+                sys.exit('the same name twice in ' + path)
+            return {n: hashlib.sha256(z.read(n)).hexdigest() for n in names}
+    ours, theirs = inside(os.path.join(OUT, 'Straznik.apk')), inside(published)
+    other = sorted(n for n in set(ours) | set(theirs) if ours.get(n) != theirs.get(n))
+    if other:
+        sys.exit('different from this source code: ' + ', '.join(other))
+    print('%d files inside, all the same as built from this source code' % len(ours))
+    signer = re.findall(r'certificate SHA-256 digest: (\w+)', run(java_tool('java'), '-jar', os.path.join(TOOLS, 'lib', 'apksigner.jar'), 'verify', '--print-certs', published))
+    if signer != [CERTIFICATE]:
+        sys.exit('signed with another key: %s' % signer)
+    print('signed with the key of Straznik')
+
+
 def rules():
     classes = os.path.join(OUT, 'work', 'rules')
     shutil.rmtree(classes, ignore_errors=True)
@@ -135,5 +158,7 @@ if __name__ == '__main__':
         check_texts()
         apk('Straznik', HERE, [os.path.join(HERE, '..', 'look', 'cat.xaml')])
         check_promise()
+        if '--compare' in sys.argv:
+            compare(sys.argv[sys.argv.index('--compare') + 1])
         if '--tests' in sys.argv:
             apk('Decoy', os.path.join(HERE, 'decoy'))

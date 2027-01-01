@@ -17,6 +17,18 @@ The same cat on your phone: it shows what your apps can do, warns you about the 
 
 English and Polish, light and dark.
 
+## Install
+
+1. Download `Straznik.apk` from the newest [release](https://github.com/Grypa-JJ/straznik/releases) whose name begins with "Straznik for Android". You need Android 8 or newer.
+2. Open it on the phone and allow the installation from this source. Android may warn you, because the app is not from a store.
+3. Tap **Start guarding**, then **Let me cut apps off** and agree to the VPN.
+
+To be sure that the file was made from this source code, check it on a computer first: `gh attestation verify Straznik.apk --repo Grypa-JJ/straznik`. The file is signed on the computer of the author, because Android accepts updates only from the same key and that key should not lie on GitHub. After every release [GitHub builds the app again](../.github/workflows/android-release.yml) and confirms the published file only if everything inside is the same. The SHA-256 of the certificate is
+
+`9c3a866de7550543bff4947a860f4848b5050bf5ad5087d48119014e90e6072f`
+
+Google has begun to require that the makers of apps from outside its store register too, first in Brazil, Indonesia, Singapore and Thailand. Straznik is not registered, so phones there may make the installation harder.
+
 ## How cutting off works
 
 Android lets one app at a time set up a VPN connection, and lets it choose which apps go through it. Straznik sets up a connection that leads nowhere and sends only the apps you cut off into it. Nobody reads what arrives there. All other apps connect as before. The signs of a VPN (a small key) appear only while somebody is cut off.
@@ -36,7 +48,7 @@ The verdicts are guesses made from signs: [Rules.java](src/io/github/grypa_jj/st
 
 ## Build and test
 
-You need the Android SDK (platform 35, build tools 35), a JDK and Python. There are no libraries and no Gradle, and the build downloads nothing.
+You need the Android SDK (platform 35, build tools 35), a JDK and Python. There are no libraries and no Gradle, and the build downloads nothing. With JDK 17, `python android/build.py --compare Straznik.apk` tells whether a downloaded file holds the same as your own build.
 
 ```
 python android/build.py --tests
@@ -44,5 +56,3 @@ python android/test.py --serial emulator-5554
 ```
 
 The first command also checks the rules, the texts in both languages and that there is no INTERNET permission. The second one works only on an emulator: it taps the buttons like a person and installs [a harmless app that looks like a trojan](decoy). GitHub runs both on Android 8, 11, 14 and 15 after every change. The camera is not tested on Android 8, because the camera of that emulator breaks by itself.
-
-Needs Android 8 or newer.

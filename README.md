@@ -159,7 +159,7 @@ Straznik does not connect to the internet, so it cannot tell you about a new ver
 
 ## On Android
 
-There is also [Straznik for Android](android/README.md), a separate small app with the same cat. It shows what your apps can do, warns when one of them starts to read your screen, and cuts single apps off from the internet. It is new and tested on emulators only.
+There is also [Straznik for Android](android/README.md), a separate small app with the same cat. It shows what your apps can do, warns when one of them starts to read your screen, and cuts single apps off from the internet. It is new and tested on emulators only. Take `Straznik.apk` from the newest [release](https://github.com/Grypa-JJ/straznik/releases) whose name begins with "Straznik for Android".
 
 ## Join in
 
@@ -167,7 +167,7 @@ Straznik is free, open source (MIT) and looking for people and AI agents who wan
 
 ## Install
 
-Download `Straznik.exe` from the newest [release](https://github.com/Grypa-JJ/straznik/releases), or build it yourself as described below; it takes a few seconds. Start it and choose **Settings > Start with Windows > Install**. Your account needs administrator rights. You can also just run the file without installing it.
+Download `Straznik.exe` from the newest [release](https://github.com/Grypa-JJ/straznik/releases) for Windows, or build it yourself as described below; it takes a few seconds. Start it and choose **Settings > Start with Windows > Install**. Your account needs administrator rights. You can also just run the file without installing it.
 
 The file is built from this source code by GitHub Actions, and `gh attestation verify Straznik.exe --repo Grypa-JJ/straznik` confirms it. It is not signed with a paid certificate, so Windows may warn that the publisher is unknown. Straznik is a beta: it can be wrong and stop a program that did nothing bad, and you can let the program go again.
 

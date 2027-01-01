@@ -25,6 +25,12 @@ Trusted and blocked programs are kept in the Windows registry under `HKLM\SOFTWA
 
 **Settings > Delete what was recorded about apps** removes the first item at once. Uninstalling removes everything the installed copy kept. If you only ran the file without installing it, delete its `data` folder yourself.
 
+## On Android
+
+[Straznik for Android](android/README.md) has no permission to use the internet, so it cannot send anything. It reads the list of your apps, their permissions and a few settings of the phone. It does not see what apps send, does not take pictures and does not listen; Android only tells it that the camera or microphone is used.
+
+It keeps on the phone the list of apps with their permissions, your decisions, and events from the last 90 days. They are left out of Android backups, and uninstalling removes them.
+
 ## When you share something
 
 A report has a button that saves a copy without names. **Report a problem** shows the whole text before you copy it. Straznik sends neither of them.

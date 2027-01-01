@@ -1,0 +1,32 @@
+# The app for Android is signed on the computer of the author, because Android accepts updates only from the same key and that key should not lie on GitHub.
+# So after a release GitHub builds the app from the same source code, compares it with the published file and confirms it only if they are the same.
+name: android-release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  check:
+    if: startsWith(github.event.release.tag_name, 'android-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download what people download
+        run: |
+          mkdir published && cd published
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
+          sha256sum -c Straznik.apk.sha256
+      - name: Compare it with the source code
+        run: JAVA_HOME="$JAVA_HOME_17_X64" python android/build.py --compare published/Straznik.apk
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: published/Straznik.apk
+      - name: Check it the way people can
+        run: gh attestation verify published/Straznik.apk --repo "$GITHUB_REPOSITORY"
