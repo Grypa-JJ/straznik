@@ -281,17 +281,17 @@ def crash():
     adb('uninstall', DECOY)
 
 
-# Every start of the program is a new chance for Android to answer differently. In Android 11 it sometimes refuses to say whether there is a VPN.
+# Every start of the program is a new chance for Android to answer differently. In Android 11 it refuses to say whether there is a VPN
+# when the proxy of the phone changes at the very moment when the program starts. So this test changes it all the time.
 def often():
     adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
     check('the app is held', until(lambda: 'go online?' in notes(), 30) and until(lambda: online() == 'no connection, no name', 60), notes() + history(0))
     shell('logcat -c')
     open_doors = 0
     for _ in range(15):
-        shell('am force-stop %s' % APP)
-        time.sleep(0.5)
-        show()
+        shell('am force-stop %s; (for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do settings put global http_proxy 127.0.0.1:$i; done) & am start -n %s/.MainActivity; wait' % (APP, APP))
         open_doors += not until(lambda: 'the door is closed' in shell('logcat -d -s Straznik --pid=$(pidof %s)' % APP), 15)
+    shell('settings put global http_proxy :0')
     old = shell('logcat -d -s Straznik').count('in the old way')
     print('      Android refused to answer %d times in 15 starts' % old)
     check('the door closes after every start', not open_doors, '%d times open\n' % open_doors + shell('logcat -d -s Straznik | tail -20'))
