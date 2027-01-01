@@ -42,6 +42,6 @@ python android/build.py --tests
 python android/test.py --serial emulator-5554
 ```
 
-The first command also checks the rules, the texts in both languages and that there is no INTERNET permission. The second one works only on an emulator: it taps the buttons like a person and installs [a harmless app that looks like a trojan](decoy). GitHub runs both on Android 8, 11, 14 and 15 after every change.
+The first command also checks the rules, the texts in both languages and that there is no INTERNET permission. The second one works only on an emulator: it taps the buttons like a person and installs [a harmless app that looks like a trojan](decoy). GitHub runs both on Android 8, 11, 14 and 15 after every change. The camera is not tested on Android 8, because the camera of that emulator breaks by itself.
 
 Needs Android 8 or newer.
