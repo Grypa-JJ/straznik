@@ -59,6 +59,7 @@ final class Words {
             case DEBUGGING: return c.getString(R.string.e_debugging);
             case WIFI_DEBUGGING: return c.getString(R.string.e_wifi_debugging);
             case VPN_LOST: return c.getString(R.string.e_vpn);
+            case VPN_TAKEN_BACK: return c.getString(R.string.e_vpn_back);
             case STARTED: return c.getString(R.string.e_started);
             default: return c.getString(R.string.e_stopped);
         }
@@ -89,6 +90,7 @@ final class Words {
             case DEBUGGING: return c.getString(R.string.t_debugging);
             case WIFI_DEBUGGING: return c.getString(R.string.t_wifi_debugging);
             case VPN_LOST: return c.getString(R.string.t_vpn);
+            case VPN_TAKEN_BACK: return c.getString(R.string.t_vpn_back);
             default: return "";
         }
     }

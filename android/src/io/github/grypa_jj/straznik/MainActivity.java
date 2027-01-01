@@ -3,6 +3,7 @@ package io.github.grypa_jj.straznik;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -149,7 +150,11 @@ public final class MainActivity extends Activity {
         } else if (m == Cat.Mood.ALARM) {
             final String id = alarm.app; head = Words.title(this, alarm); say = Words.text(this, alarm); held = alarm.name;
             if (waiting.contains(id)) { say += " " + getString(R.string.cut_first); choices.addView(button(R.string.keep, true, v -> Guard.wake(this, Guard.KEEP, id))); choices.addView(button(R.string.let, false, v -> Guard.wake(this, Guard.LET, id))); }
-            else choices.addView(button(R.string.fine, id.isEmpty(), v -> Guard.wake(this, Guard.SEEN, id)));
+            else {
+                boolean vpn = alarm.kind == Store.Kind.VPN_LOST || alarm.kind == Store.Kind.VPN_TAKEN_BACK;
+                if (vpn && !net) choices.addView(button(R.string.net_on, true, v -> net()));
+                choices.addView(button(R.string.fine, id.isEmpty() && !(vpn && !net), v -> Guard.wake(this, Guard.SEEN, id)));
+            }
             if (!id.isEmpty()) choices.addView(button(R.string.show, !waiting.contains(id), v -> open(id)));
             else if (alarm.kind == Store.Kind.DEBUGGING || alarm.kind == Store.Kind.WIFI_DEBUGGING) choices.addView(button(R.string.settings, false, v -> go(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))));
         } else if (m == Cat.Mood.ASK) {
@@ -173,7 +178,7 @@ public final class MainActivity extends Activity {
         List<String> readers = new ArrayList<>(); boolean bad = false;
         if (apps != null) for (App a : apps.values()) if (a.has.contains(Power.SCREEN) && !a.builtIn()) { readers.add(a.name); bad |= Rules.judge(a).tone == Tone.BAD; }
         rest.addView(row(bad ? Tone.BAD : readers.isEmpty() ? Tone.GOOD : Tone.DOUBT, getString(R.string.g_screen), apps == null ? getString(R.string.reading) : readers.isEmpty() ? getString(R.string.g_screen_none) : getString(R.string.g_screen_some, join(readers)), v -> { filter = Power.SCREEN.ordinal(); page(APPS); }));
-        rest.addView(row(!net || !on ? Tone.DOUBT : Tone.GOOD, getString(R.string.g_net), !net || !on ? getString(R.string.g_net_off) : cut.isEmpty() ? getString(R.string.g_net_none) : getResources().getQuantityString(R.plurals.without_internet, cut.size(), cut.size()), v -> { if (!net) net(); else { filter = OFFLINE; page(APPS); } }));
+        rest.addView(row(!net || !on || !cut.isEmpty() && !Guard.closed ? Tone.DOUBT : Tone.GOOD, getString(R.string.g_net), !net || !on ? getString(R.string.g_net_off) : cut.isEmpty() ? getString(R.string.g_net_none) : !Guard.closed ? getString(R.string.g_net_soon) : getResources().getQuantityString(R.plurals.without_internet, cut.size(), cut.size()), v -> { if (!net) net(); else { filter = OFFLINE; page(APPS); } }));
         rest.addView(row(on ? Tone.GOOD : Tone.QUIET, getString(R.string.g_camera), getString(on ? R.string.g_camera_on : R.string.g_off), v -> page(EVENTS)));
         Health worst = worst(); rest.addView(row(worst.tone, getString(R.string.g_phone), worst.tone == Tone.GOOD ? getString(R.string.g_phone_good) : worst.title, v -> page(PHONE)));
         rest.addView(heading(R.string.today)); int n = 0;
@@ -234,7 +239,7 @@ public final class MainActivity extends Activity {
         if (!a.builtIn()) choices.addView(button(R.string.uninstall, false, x -> go(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + id)))));
         if (v.tone != Tone.QUIET) choices.addView(button(fine ? R.string.a_not_fine : R.string.a_fine, false, x -> { store.fine(id, !fine); draw(); }));
         in.addView(choices);
-        if (cut) in.addView(row(net ? Tone.GOOD : Tone.DOUBT, getString(R.string.offline), getString(net ? R.string.a_cut : R.string.a_cut_open), null));
+        if (cut) in.addView(row(net && Guard.closed ? Tone.GOOD : Tone.DOUBT, getString(R.string.offline), getString(!net ? R.string.a_cut_open : Guard.closed ? R.string.a_cut : R.string.g_net_soon), null));
         if (!v.reasons.isEmpty() && v.tone != Tone.QUIET) { in.addView(heading(R.string.a_why)); for (Reason r : v.reasons) in.addView(note("• " + Words.reason(this, a, r))); in.addView(note(getString(R.string.a_guess))); }
         in.addView(heading(R.string.a_can)); int n = 0;
         for (Power w : a.has) { n++; in.addView(row(w.special() ? Tone.DOUBT : Tone.QUIET, Words.power(this, w), Words.about(this, w), w.special() ? x -> go(where(w, id)) : null)); }
@@ -330,7 +335,7 @@ public final class MainActivity extends Activity {
         if (code != ASK_VPN) return;
         String id = after; after = "";
         if (result != RESULT_OK) { no(); return; }
-        store.turn("net", true); if (!store.on()) { store.turn("on", true); store.add(Store.Kind.STARTED, "", "", "", false); }
+        store.turn("net", true); if (store.seenVpn()) getSystemService(NotificationManager.class).cancel("", Guard.ME); if (!store.on()) { store.turn("on", true); store.add(Store.Kind.STARTED, "", "", "", false); }
         if (id.isEmpty()) Guard.wake(this, Guard.DOOR, ""); else Guard.wake(this, Guard.CUT, id);
     }
     private void no() { new AlertDialog.Builder(this).setMessage(R.string.net_no).setPositiveButton(R.string.understood, null).show(); }

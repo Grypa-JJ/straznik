@@ -43,7 +43,7 @@ import io.github.grypa_jj.straznik.Store.Kind;
 // That door is a VPN connection to nowhere: only the apps that were cut off are sent into it, and nobody reads what arrives there.
 public final class Guard extends VpnService {
     static final String STOP = "stop", LET = "let", KEEP = "keep", CUT = "cut", SEEN = "seen", DOOR = "door", APP = "app";
-    private static final int ME = 1; private static final long EVERY = 15 * 60000L, LONG = 8000, SHORT = 3000;
+    static final int ME = 1; private static final long EVERY = 15 * 60000L, LONG = 8000, SHORT = 3000;
     static volatile boolean awake, closed;            // closed: the door is really closed for somebody
 
     private Store store; private Handler main, back; private HandlerThread thread; private ParcelFileDescriptor door; private Set<String> behind = new HashSet<>();
@@ -69,6 +69,7 @@ public final class Guard extends VpnService {
         getSystemService(CameraManager.class).registerAvailabilityCallback(camera, main);
         getSystemService(AudioManager.class).registerAudioRecordingCallback(microphone, main);
         awake = true;
+        back.post(this::door);          // first the door: reading all apps takes a long time right after the start of the phone
         back.post(every);
     }
 
@@ -96,9 +97,10 @@ public final class Guard extends VpnService {
     }
 
     // Another VPN took over. Straznik does not fight for the place, it says so.
-    @Override public void onRevoke() {
+    @Override public void onRevoke() { lost(Kind.VPN_LOST); }
+    private void lost(Kind how) {
         store.turn("net", false); back.post(this::open);
-        alarm(store.add(Kind.VPN_LOST, "", "", "", !store.cut().isEmpty()));
+        alarm(store.add(how, "", "", "", !store.cut().isEmpty()));
     }
 
     // ---- looking at the phone ----
@@ -193,12 +195,23 @@ public final class Guard extends VpnService {
         if (!awake || !store.flag("net", false) || cut.isEmpty()) { open(); show(); return; }
         if (door != null && cut.equals(behind)) return;
         // prepare() would throw out the VPN of somebody else without a word.
-        if (door == null && otherVpn() || prepare(this) != null) { onRevoke(); return; }
-        ParcelFileDescriptor next = close(cut, true);
-        if (next == null) next = close(cut, false);           // a phone without IPv6
-        if (next == null) { onRevoke(); return; }
-        ParcelFileDescriptor old = door; door = next; behind = cut; closed = true; shut(old); show();
+        boolean other = door == null && otherVpn(), may = !other && allowed();
+        ParcelFileDescriptor next = may ? close(cut, true) : null;
+        if (next == null && may) next = close(cut, false);           // a phone without IPv6
+        if (next == null) {
+            // Right after the start of the phone Android may refuse, because it is not ready. And right after Straznik was restarted
+            // its own old door may still look like the VPN of somebody else. So one refusal is not the end.
+            Log.w("Straznik", "the door did not close, try " + ++refused + (other ? ", another VPN" : may ? ", refused" : ", not allowed"));
+            back.removeCallbacks(again);
+            if (refused < 5) { back.postDelayed(again, 2000); show(); } else { refused = 0; lost(other ? Kind.VPN_LOST : Kind.VPN_TAKEN_BACK); }
+            return;
+        }
+        refused = 0; ParcelFileDescriptor old = door; door = next; behind = cut; closed = true; shut(old); show(); store.tell();
+        Log.i("Straznik", "the door is closed");
     }
+
+    private int refused; private final Runnable again = this::door;
+    private boolean allowed() { try { return prepare(this) == null; } catch (RuntimeException e) { Log.w("Straznik", "no answer about the VPN", e); return false; } }
 
     private ParcelFileDescriptor close(Set<String> cut, boolean six) {
         try {

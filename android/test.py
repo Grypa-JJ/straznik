@@ -100,7 +100,12 @@ def online():
 
 
 def history(since):
-    return ''.join('\n      asked after %.0f s, answered after %.0f s: %s' % (a - since, b - since, say or 'nothing') for a, b, say in answers if a >= since - 1)
+    lines, last = '', None
+    for a, b, say in answers:
+        if a >= since - 1 and say != last:
+            lines += '\n      asked after %.0f s, answered after %.0f s: %s' % (a - since, b - since, say or 'nothing')
+            last = say
+    return lines
 
 
 def show():
@@ -232,27 +237,55 @@ def restart():
     check('the guard returns when the window opens', (show(), until(lambda: 'On guard' in notes()))[1], notes())
 
 
-# After the phone starts again nobody opens the window, and an app that was cut off must still have no internet.
-def reboot():
+def start_again(how):
     adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
     check('the app is held before the restart', until(lambda: 'go online?' in notes(), 30) and until(lambda: online() == 'no connection, no name', 60), notes() + history(0))
-    adb('reboot')
-    time.sleep(8)
+    how()
+    until(lambda: shell('getprop sys.boot_completed') != '1', 40)
     until(lambda: shell('getprop sys.boot_completed') == '1', 150)
     up = time.time()
-    check('the guard returns after a restart of the phone', until(lambda: 'On guard' in notes(), 60), notes())
+    check('the guard returns after a restart of the phone', until(lambda: 'On guard' in notes(), 90), notes())
     back = time.time()
-    shut = until(lambda: online() == 'no connection, no name', 30)
-    print('      the guard was back %.0f s after the start of the phone%s' % (back - up, history(back)))
-    check('and the door is closed again', shut, notes() + '\n' + shell('logcat -d | grep -iE "straznik|vpn" | grep -v "am broadcast" | tail -40')[-6000:])
+    print('      %.0f s after the start of the phone' % (back - up))
+    return back
+
+
+def vpn_log():
+    return shell('appops get %s ACTIVATE_VPN' % APP) + '\n' + shell('logcat -d -s Straznik Vpn VpnJni | tail -20')
+
+
+# After the phone starts again nobody opens the window, and an app that was cut off must still have no internet.
+def reboot():
+    back = start_again(lambda: shell('svc power reboot'))
+    shut = until(lambda: online() == 'no connection, no name', 60)
+    print('      the door after the return of the guard:' + history(back))
+    check('and the door is closed again', shut, notes() + '\n' + vpn_log())
     adb('uninstall', DECOY)
 
 
-for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot)):
+# The battery was pulled out a moment after the first start. Android may have forgotten that the VPN was allowed, and then the guard has to say so.
+def crash():
+    back = start_again(lambda: adb('reboot'))
+    gone = 'I cannot cut apps off any more'
+    until(lambda: gone in notes() or online() == 'no connection, no name', 60)
+    if gone in notes():
+        print('      Android forgot the permission for the VPN')
+        show()
+        check('the window says that the door is open', sees(gone, 'Let me cut apps off'), words())
+        shot('taken-back')
+        tap('Let me cut apps off')
+        tap('Next')
+        tap('OK')
+        check('the alarm about the VPN ends', until(lambda: gone not in notes(), 15), notes())
+    check('after that the door is closed', until(lambda: online() == 'no connection, no name', 60), notes() + history(back) + '\n' + vpn_log())
+    adb('uninstall', DECOY)
+
+
+for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot), ('crash', crash)):
     if name in option('--part', name).split(','):
         print('--', name)
         part()
-crash = shell('logcat -d -b crash | grep -A12 %s' % APP)
-check('nothing crashed', not crash, crash)
+crashed = shell('logcat -d -b crash | grep -A12 %s' % APP)
+check('nothing crashed', not crashed, crashed)
 print('ALL OK' if not bad else 'FAILED: %d' % len(bad))
 sys.exit(1 if bad else 0)

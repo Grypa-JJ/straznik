@@ -45,6 +45,7 @@
     <string name="g_screen_some">These apps can: %1$s</string>
     <string name="g_net">Internet</string>
     <string name="g_net_off">Nobody can be cut off yet. Tap to change it.</string>
+    <string name="g_net_soon">I am still cutting off. Until then there is internet.</string>
     <string name="g_net_none">Nobody is cut off.</string>
     <string name="g_camera">Camera and microphone</string>
     <string name="g_camera_on">I write down when they are used.</string>
@@ -138,6 +139,7 @@
     <string name="e_debugging">USB debugging was turned on</string>
     <string name="e_wifi_debugging">Wireless debugging was turned on</string>
     <string name="e_vpn">Another VPN took my place</string>
+    <string name="e_vpn_back">I cannot cut apps off any more</string>
     <string name="e_started">On duty</string>
     <string name="e_stopped">Off duty</string>
     <string name="t_held">Not from a store. Without internet until you decide.</string>
@@ -151,6 +153,7 @@
     <string name="t_debugging">A connected computer can control the phone. Turn it off if you do not need it.</string>
     <string name="t_wifi_debugging">Some trojans turn it on by themselves to take over the phone. Turn it off if it was not you.</string>
     <string name="t_vpn">Android allows only one VPN at a time, so the apps I cut off have internet again.</string>
+    <string name="t_vpn_back">Android took back the permission for my VPN, so the apps I cut off have internet again. Allow it once more in my window.</string>
     <string name="forget">Forget the events</string>
     <string name="forget_ask">Delete all events? This cannot be undone.</string>
     <string name="forget_text">Events stay on this phone for 90 days.</string>
@@ -179,7 +182,7 @@
     <string name="o_battery_on">Android lets me work in the background.</string>
     <string name="o_battery_off">Some phones stop apps to save power. Choose \"Not optimised\" for Straznik.</string>
     <string name="cannot">What I cannot do</string>
-    <string name="cannot_text">Android does not let any app freeze another one, take away its permissions or cover the camera. I can cut an app off from the internet, warn you and open the right page of Android settings. I do not see what an app sends, and an app that came with the phone may still pass data on for another one.</string>
+    <string name="cannot_text">Android does not let any app freeze another one, take away its permissions or cover the camera. I can cut an app off from the internet, warn you and open the right page of Android settings. I do not see what an app sends, and an app that came with the phone may still pass data on for another one. After the phone starts, apps may have internet for a moment before Android wakes me up.</string>
     <string name="about">About Straznik</string>
     <string name="about_text">Version %1$s. Straznik has no permission to use the internet, so it cannot send anything to anybody. You can check that in Android settings or in the source code.</string>
     <string name="source">Source code</string>

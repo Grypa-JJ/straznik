@@ -24,7 +24,7 @@ final class Store {
     private static Store one;
     static synchronized Store of(Context c) { if (one == null) one = new Store(c.getApplicationContext()); return one; }
 
-    enum Kind { NEW, GAINED, WANTS_MORE, GONE, CUT, LET, CAMERA, MICROPHONE, CAMERA_DARK, DEBUGGING, WIFI_DEBUGGING, VPN_LOST, STARTED, STOPPED }
+    enum Kind { NEW, GAINED, WANTS_MORE, GONE, CUT, LET, CAMERA, MICROPHONE, CAMERA_DARK, DEBUGGING, WIFI_DEBUGGING, VPN_LOST, VPN_TAKEN_BACK, STARTED, STOPPED }
 
     static final class Event {
         long time; Kind kind; String app = "", name = "", extra = ""; boolean alarm, done;
@@ -78,6 +78,13 @@ final class Store {
     // Somebody has seen the alarms about this app ("" for alarms about the phone).
     void seen(String app) { synchronized (this) { for (Event e : events) if (e.app.equals(app)) e.done = true; save(); } tell(); }
 
+    // The VPN is allowed again. True if there was an alarm about it.
+    boolean seenVpn() {
+        boolean was = false;
+        synchronized (this) { for (Event e : events) if ((e.kind == Kind.VPN_LOST || e.kind == Kind.VPN_TAKEN_BACK) && e.alarm && !e.done) { e.done = true; was = true; } if (was) save(); }
+        if (was) tell(); return was;
+    }
+
     synchronized Event alarm() { for (int i = events.size() - 1; i >= 0; i--) if (events.get(i).alarm && !events.get(i).done) return events.get(i); return null; }
 
     void forget() { synchronized (this) { events.clear(); save(); } tell(); }
@@ -90,7 +97,7 @@ final class Store {
         p.edit().putString("events", a.toString()).apply();
     }
 
-    private void tell() { Runnable r = changed; if (r != null) r.run(); }
+    void tell() { Runnable r = changed; if (r != null) r.run(); }
 
     // What the phone looked like the last time. null: never seen.
     Map<String, App> known() {

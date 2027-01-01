@@ -28,6 +28,7 @@ Android lets one app at a time set up a VPN connection, and lets it choose which
 - Work together with another VPN. Android allows one at a time. When another one starts, the apps that were cut off have internet again, and Straznik says so.
 - See what an app sends. An app that came with the phone may also pass data on for another one.
 - Cut off an app before its very first second. Straznik hears about a new app right after it was installed.
+- Cut apps off while the phone is starting. Android wakes Straznik up only after the start, so for a moment the apps that were cut off have internet.
 - See apps in a work profile or of another user of the phone.
 - Work when the phone stops it to save power. Some makers do that; see **Phone > Do not put me to sleep**.
 
