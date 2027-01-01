@@ -20,18 +20,20 @@ jobs:
           name: apk
           path: android/out/*.apk
   emulator:
-    name: Android ${{ matrix.name }}
+    name: Android ${{ matrix.version }}, ${{ matrix.part }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        version: ['8', '11', '14', '15']
+        part: [trojan, pages, camera, reboot]
         include:
-          - { name: '8', image: 'android-26;default;x86_64' }
-          - { name: '11', image: 'android-30;google_apis;x86_64' }
-          - { name: '14', image: 'android-34;google_apis;x86_64' }
-          - { name: '15', image: 'android-35;google_apis;x86_64' }
+          - { version: '8', image: 'android-26;default;x86_64' }
+          - { version: '11', image: 'android-30;google_apis;x86_64' }
+          - { version: '14', image: 'android-34;google_apis;x86_64' }
+          - { version: '15', image: 'android-35;google_apis;x86_64' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -52,10 +54,10 @@ jobs:
           sleep 5; pgrep -f qemu-system > /dev/null || (tail -40 emulator.log; exit 1)
           timeout 300 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || (tail -40 emulator.log; exit 1)
       - name: Test
-        run: python android/test.py --serial emulator-5554 --shots shots
+        run: python android/test.py --serial emulator-5554 --shots shots --part guard,restart,${{ matrix.part }}
       # Made on an empty emulator, so there is nothing private in these pictures.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures-${{ matrix.name }}
+          name: pictures-${{ matrix.version }}-${{ matrix.part }}
           path: shots

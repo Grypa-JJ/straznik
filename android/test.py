@@ -1,5 +1,5 @@
 # Tests Straznik for Android on an emulator, the way a person would use it: installs it, taps its buttons and plays a trojan with Decoy.apk.
-#   python android/build.py --tests && python android/test.py [--serial emulator-5554] [--shots FOLDER] [--part NAME]
+#   python android/build.py --tests && python android/test.py [--serial emulator-5554] [--shots FOLDER] [--part guard,trojan]
 # Only on an emulator: it installs apps and changes settings.
 import os, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
@@ -235,7 +235,7 @@ def reboot():
 
 
 for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot)):
-    if option('--part', name) == name:
+    if name in option('--part', name).split(','):
         print('--', name)
         part()
 crash = shell('logcat -d -b crash | grep -A12 %s' % APP)
