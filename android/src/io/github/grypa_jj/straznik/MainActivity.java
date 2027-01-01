@@ -153,7 +153,7 @@ public final class MainActivity extends Activity {
             else {
                 boolean vpn = alarm.kind == Store.Kind.VPN_LOST || alarm.kind == Store.Kind.VPN_TAKEN_BACK;
                 if (vpn && !net) choices.addView(button(R.string.net_on, true, v -> net()));
-                choices.addView(button(R.string.fine, id.isEmpty() && !(vpn && !net), v -> Guard.wake(this, Guard.SEEN, id)));
+                choices.addView(button(vpn ? R.string.understood : R.string.fine, id.isEmpty() && !(vpn && !net), v -> Guard.wake(this, Guard.SEEN, id)));
             }
             if (!id.isEmpty()) choices.addView(button(R.string.show, !waiting.contains(id), v -> open(id)));
             else if (alarm.kind == Store.Kind.DEBUGGING || alarm.kind == Store.Kind.WIFI_DEBUGGING) choices.addView(button(R.string.settings, false, v -> go(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))));
