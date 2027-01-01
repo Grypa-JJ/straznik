@@ -198,11 +198,15 @@ def camera():
     shell('am start -n %s/.Shoot --ei seconds 6' % DECOY)
     if not until(taken, 8):
         print('      no camera on this emulator, skipped')
+    elif not (time.sleep(3.5) or taken()):
+        print('      the camera of this emulator gives up after a moment, skipped\n' + shell('dumpsys media.camera | grep -iE "connect|error|died" | head -8; logcat -d | grep -iE "camera" | grep -iE "error|fail" | tail -8'))
     else:
         until(lambda: not taken(), 15)
         show()
         tap('Events')
         check('the use of the camera is written down', sees('The camera was used', 'Android does not say by whom'), words())
+        if bad:
+            print(shell('dumpsys media.camera | grep -iE "connect|is open|is closed|listener" | head -12'))
         check('with the screen on there is no alarm', 'the screen is off' not in notes(), notes())
         shell('am start -n %s/.Shoot --ei seconds 20 --ez stay true' % DECOY)
         until(taken, 8)
@@ -218,7 +222,19 @@ def restart():
     check('the guard returns when the window opens', (show(), until(lambda: 'On guard' in notes()))[1], notes())
 
 
-for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart)):
+# After the phone starts again nobody opens the window, and an app that was cut off must still have no internet.
+def reboot():
+    adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
+    check('the app is held before the restart', until(lambda: online() == 'no connection, no name', 25), online())
+    adb('reboot')
+    time.sleep(8)
+    until(lambda: shell('getprop sys.boot_completed') == '1', 150)
+    check('the guard returns after a restart of the phone', until(lambda: 'On guard' in notes(), 60), notes())
+    check('and the door is closed again', until(lambda: online() == 'no connection, no name', 30), online())
+    adb('uninstall', DECOY)
+
+
+for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot)):
     if option('--part', name) == name:
         print('--', name)
         part()

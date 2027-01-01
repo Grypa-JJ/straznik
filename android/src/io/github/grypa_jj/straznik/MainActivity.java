@@ -188,7 +188,7 @@ public final class MainActivity extends Activity {
         LinearLayout page = column(); page.addView(title(getString(R.string.tab_apps), false));
         HorizontalScrollView across = new HorizontalScrollView(this); across.setHorizontalScrollBarEnabled(false); LinearLayout chips = new LinearLayout(this); chips.setPadding(dp(16), 0, dp(8), dp(8)); across.addView(chips); page.addView(across);
         int[] what = { YOURS, WORTH, Power.SCREEN.ordinal(), Power.NOTIFICATIONS.ordinal(), Power.SMS.ordinal(), Power.CAMERA.ordinal(), Power.MICROPHONE.ordinal(), Power.LOCATION.ordinal(), Power.ALL_FILES.ordinal(), Power.INSTALL.ordinal(), OFFLINE, BUILT_IN };
-        for (int f : what) chips.addView(chip(f));
+        for (int f : what) { View c = chip(f); chips.addView(c); if (f == filter) across.post(() -> across.scrollTo(Math.max(0, c.getLeft() - dp(16)), 0)); }
         if (apps == null) { page.addView(wide(note(getString(R.string.reading)))); return page; }
         List<App> shown = new ArrayList<>(); Map<String, Verdict> verdicts = new HashMap<>(); Set<String> cut = store.cut(), fine = store.set("fine");
         for (App a : apps.values()) {

@@ -74,6 +74,7 @@ final class Phone {
         for (PackageInfo p : pm.getInstalledPackages(PackageManager.GET_PERMISSIONS | PackageManager.GET_SERVICES)) {
             ApplicationInfo i = p.applicationInfo;
             if (i == null || p.packageName.equals(c.getPackageName())) continue;
+            if ((i.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_HAS_CODE)) == ApplicationInfo.FLAG_SYSTEM) continue;      // only colors and pictures of the phone, no program
             App a = new App();
             a.id = p.packageName; a.name = String.valueOf(i.loadLabel(pm)).trim(); a.uid = i.uid; a.target = i.targetSdkVersion; a.enabled = i.enabled;
             a.installed = p.firstInstallTime; a.updated = p.lastUpdateTime; a.icon = icons.contains(a.id);
