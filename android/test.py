@@ -281,7 +281,25 @@ def crash():
     adb('uninstall', DECOY)
 
 
-for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot), ('crash', crash)):
+# Every start of the program is a new chance for Android to answer differently. In Android 11 it sometimes refuses to say whether there is a VPN.
+def often():
+    adb('install', os.path.join(HERE, 'out', 'Decoy.apk'))
+    check('the app is held', until(lambda: 'go online?' in notes(), 30) and until(lambda: online() == 'no connection, no name', 60), notes() + history(0))
+    shell('logcat -c')
+    open_doors = 0
+    for _ in range(15):
+        shell('am force-stop %s' % APP)
+        time.sleep(0.5)
+        show()
+        open_doors += not until(lambda: 'the door is closed' in shell('logcat -d -s Straznik --pid=$(pidof %s)' % APP), 15)
+    old = shell('logcat -d -s Straznik').count('in the old way')
+    print('      Android refused to answer %d times in 15 starts' % old)
+    check('the door closes after every start', not open_doors, '%d times open\n' % open_doors + shell('logcat -d -s Straznik | tail -20'))
+    check('the app is still cut off', until(lambda: online() == 'no connection, no name', 60), history(0))
+    adb('uninstall', DECOY)
+
+
+for name, part in (('guard', guard), ('trojan', trojan), ('pages', pages), ('camera', camera), ('restart', restart), ('reboot', reboot), ('crash', crash), ('often', often)):
     if name in option('--part', name).split(','):
         print('--', name)
         part()

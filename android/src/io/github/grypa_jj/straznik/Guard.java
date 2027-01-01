@@ -18,6 +18,7 @@ import android.media.MediaRecorder;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -231,8 +232,14 @@ public final class Guard extends VpnService {
     static boolean otherVpn(Context c) {
         if (closed) return false;
         ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
-        for (Network n : m.getAllNetworks()) { NetworkCapabilities k = m.getNetworkCapabilities(n); if (k != null && k.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true; }
-        return false;
+        try {
+            for (Network n : m.getAllNetworks()) { NetworkCapabilities k = m.getNetworkCapabilities(n); if (k != null && k.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true; }
+            return false;
+        } catch (SecurityException e) {
+            // A mistake in Android 11: sometimes it takes an app for a part of the system and refuses to answer, as long as the app runs. The older question still works.
+            Log.w("Straznik", "asking about the VPN in the old way");
+            NetworkInfo i = m.getNetworkInfo(ConnectivityManager.TYPE_VPN); return i != null && i.isConnected();
+        }
     }
 
     // ---- notifications ----
